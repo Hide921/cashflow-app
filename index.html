@@ -1041,6 +1041,7 @@ function validateBackup(data){
   for(const field of ['notifications','autoLoanPayments','autoSalary'])if(preferences[field]!==undefined&&typeof preferences[field]!=='boolean')fail('設定の形式が不正です');
   for(const field of ['notifyDays','largePayment','lowBalance'])if(preferences[field]!==undefined)amount(preferences[field],'通知設定');
   if(preferences.salaryAutoDismissed!==undefined&&(!Array.isArray(preferences.salaryAutoDismissed)||preferences.salaryAutoDismissed.some(value=>typeof value!=='string')))fail('給与予定の設定が不正です');
+  if(preferences.balancePasteNames!==undefined&&(!isDataObject(preferences.balancePasteNames)||Object.values(preferences.balancePasteNames).some(value=>typeof value!=='string')))fail('残高の貼り付けの設定が不正です');
   if(preferences.cardMail!==undefined){
     const mail=preferences.cardMail;
     if(!isDataObject(mail)||typeof mail.url!=='string'||typeof mail.key!=='string'||!isDataObject(mail.map)||Object.values(mail.map).some(value=>typeof value!=='string'))fail('カードのメール連携の設定が不正です');
@@ -1649,7 +1650,7 @@ function SvgChart({ data, accounts, dark, onDateClick, hiddenAccIds, onToggleAcc
 const balanceStaleDays=account=>account.balanceAsOf&&validTxDate(account.balanceAsOf)?Math.round((todayD()-parseISO(account.balanceAsOf))/86400000):null;
 const accountTodayEvents=(account,txs,skippedKeys)=>balanceEvents(txs,todayD(),todayD(),skippedKeys).filter(ev=>ev.aid===account.id&&!ev.tx.loanPayment);
 
-function AccountManager({ accounts, onChange, addToast, todayBalances={}, todayEvents=()=>[], onUpdAccs }){
+function AccountManager({ accounts, onChange, addToast, todayBalances={}, todayEvents=()=>[], onUpdAccs, balancePasteNames }){
   const DEF={name:'',bankName:'',balance:'',color:COLORS[0],includesToday:false};
   const [form,setForm]=useState(DEF);
   const [editId,setEditId]=useState(null);
@@ -1706,8 +1707,8 @@ function AccountManager({ accounts, onChange, addToast, todayBalances={}, todayE
       onConfirm:doDelete,
       onCancel:()=>setConfirmTarget(null)
     }),
-    balanceTargets&&h(BulkBalanceDialog,{accounts:balanceTargets,estimates:Object.fromEntries(accounts.map(a=>[a.id,todayBalances[a.id]??a.balance])),todayEvents,staleDays:balanceStaleDays,
-      onSave:list=>{onUpdAccs(list);setBalanceTargets(null);},onClose:()=>setBalanceTargets(null)}),
+    balanceTargets&&h(BulkBalanceDialog,{accounts:balanceTargets,estimates:Object.fromEntries(accounts.map(a=>[a.id,todayBalances[a.id]??a.balance])),todayEvents,staleDays:balanceStaleDays,pasteNames:balancePasteNames,
+      onSave:(list,names)=>{onUpdAccs(list,names);setBalanceTargets(null);},onClose:()=>setBalanceTargets(null)}),
     h(PageHeader,{title:'口座',note:onUpdAccs?'残高を押すと、その場で直せます':undefined},
       onUpdAccs&&accounts.length>1&&h('button',{type:'button',onClick:()=>setBalanceTargets(accounts),className:subBtnCls},'残高をまとめて直す'),
       h('button',{type:'button',onClick:openAdd,className:addBtnCls},'＋ 口座を追加')
@@ -3869,13 +3870,95 @@ function AddTxModal({ date, accounts, dark, onSave, onClose, initAccountId, edit
 function netCls(n){ return n>=0?'text-emerald-600 dark:text-emerald-400':'text-rose-500 dark:text-rose-400'; }
 function fmtSigned(n){ return `${n>=0?'+':'−'}¥${Math.abs(n).toLocaleString()}`; }
 
-// まとめて更新の1口座分。expected は「見込みどおり」を選んだ口座。
-function bulkBalanceRow(account,estimate,events,{incl=true,text='',expected=false}={}){
+// ─── マネーフォワード MEの口座一覧の貼り付け ─────────────────
+// 名前を比べるための形。かっこ書き・空白・記号の違いは無視する。
+function pasteNameKey(value){
+  return String(value||'').normalize('NFKC').toLowerCase().replace(/\([^)]*\)?/g,'').replace(/[\s・\-_.,、。:：/]/g,'');
+}
+const PASTE_NOISE=/^(?:正常|更新|一括更新|編集|削除|変更|再開|再連携|手動|詳細|資産|負債|残高|種類|名称|合計|金融機関|銀行|証券|カード|登録日|更新状態|(?:最終)?取得(?:日時?|状態|中)?|(?:最終)?更新(?:日時?|中)|(?:一時|取得を)?停止.*|.*エラー.*|要.*(?:パスワード|認証).*|\d+(?:件|時間前|分前|日前|ポイント|pt)?)$/;
+// コピーした口座一覧を {name,names,amount,date} に分ける。金額の前にある文字を口座名とみなす。
+// 並びは表（タブ区切り）でも縦でもよい。names は前の金額からあとに出てきた文字すべて。
+// 実際の一覧は「口座名 → 伏せ字の番号 → 金額 → 登録日 → (取得日 時刻) → 状態」の順で、カードには金額がない。
+function parseBalancePaste(text,today=todayStr()){
+  const amountRe=/([-−△▲]?)\s*(¥?)\s*([-−]?)(\d{1,3}(?:,\d{3})+|\d+)\s*(円?)/g;
+  const dateRe=/(?:(\d{4})[/年-])?(\d{1,2})[/月](\d{1,2})日?(?:\s*\(.\))?(\s*\d{1,2}:\d{2}(?::\d{2})?)?/;
+  const entries=[];let names=[],mask='',pending={date:'',timed:false};
+  const startNext=()=>{names=[];mask='';pending={date:'',timed:false};};
+  const addName=value=>{
+    const name=value.trim(),hidden=name.match(/^([^*\s]*)\*{2,}$/);
+    if(hidden){mask=hidden[1];return;}
+    const key=pasteNameKey(name);if(!key||PASTE_NOISE.test(key))return;
+    // 金額のないまま日付まで出ていれば、そこで前の口座は終わっている。
+    if(pending.date)startNext();
+    names.push(name);
+  };
+  const addDate=match=>{
+    const dateOf=year=>`${year}-${match[2].padStart(2,'0')}-${match[3].padStart(2,'0')}`,timed=!!match[4];
+    let date=dateOf(match[1]||today.slice(0,4));
+    if(!match[1]&&date>today)date=dateOf(+today.slice(0,4)-1);
+    if(!validTxDate(date))return;
+    const target=!names.length&&entries.length?entries.at(-1):pending;
+    // 時刻の付いた日付が取得日。付いていない登録日より優先する。
+    if(!target.date||(timed&&!target.timed)){target.date=date;target.timed=timed;}
+  };
+  // リンクの書式が付いていれば文字だけにする。
+  String(text||'').normalize('NFKC').replace(/\[([^\]\n]*)\]\([^)\n]*\)/g,'$1').replace(/\(\s*本サイト\s*\)/g,' ').split(/[\t\r\n]+/).forEach(raw=>{
+    let cell=raw.trim();if(!cell)return;
+    const dated=cell.match(dateRe);
+    if(dated){addDate(dated);cell=cell.replace(dateRe,' ').trim();}
+    let from=0;
+    for(const match of cell.matchAll(amountRe)){
+      // 「円」も「¥」もない数字は、桁区切りの数字だけが書かれているときに限って金額とみなす。
+      if(!match[2]&&!match[5]&&!(match[4].includes(',')&&match[0].trim()===cell))continue;
+      addName(cell.slice(from,match.index));from=match.index+match[0].length;
+      const value=Number(match[4].replace(/,/g,''));
+      if(names.length&&Number.isSafeInteger(value))entries.push({name:names.at(-1),names,mask,amount:match[1]||match[3]?-value:value,...pending});
+      startNext();
+    }
+    addName(cell.slice(from));
+  });
+  const same=(a,b)=>a.name===b.name&&a.amount===b.amount&&(a.mask===b.mask||!a.mask||!b.mask);
+  const unique=entries.filter((entry,index)=>entries.findIndex(other=>same(entry,other))===index);
+  // 同じ名前の口座は、伏せ字の前に見えている番号で見分ける。
+  return unique.map(entry=>{
+    if(!entry.mask||unique.filter(other=>other.name===entry.name).length<2)return entry;
+    const name=`${entry.name}（${entry.mask}…）`;
+    return {...entry,name,names:[...entry.names,name]};
+  });
+}
+// 貼り付けた金額を口座に割り当てる。reason があるものは自動で入れず、確かめてもらう。
+// stale: 取得日が今日より前 / similar: 名前が一部だけ一致 / shared: 候補が1つに決まらない
+function matchPastedBalances(accounts,entries,remembered={},today=todayStr()){
+  const base=key=>key.replace(/(?:銀行|銀|信用金庫|信金|信用組合|信組|bank)$/,'');
+  const score=(account,entry)=>{
+    if(remembered[account.id]&&entry.names.includes(remembered[account.id]))return 4;
+    const wanted=[account.name,account.bankName].map(pasteNameKey).filter(Boolean),found=entry.names.map(pasteNameKey);
+    const any=test=>wanted.some(a=>found.some(b=>test(a,b)));
+    if(any((a,b)=>a===b))return 3;
+    if(any((a,b)=>base(a).length>1&&base(a)===base(b)))return 2;
+    return any((a,b)=>{const [short,long]=[base(a),base(b)].sort((x,y)=>x.length-y.length);return short.length>1&&long.includes(short);})?1:0;
+  };
+  const best=accounts.map(account=>{
+    const scores=entries.map(entry=>score(account,entry)),top=Math.max(0,...scores),index=scores.indexOf(top);
+    return {id:account.id,top,index,tied:scores.filter(value=>value===top).length>1};
+  }).filter(item=>item.top>0);
+  const result={};
+  best.forEach(item=>{
+    const rivals=best.filter(other=>other!==item&&other.index===item.index);
+    if(rivals.some(other=>other.top>item.top))return;
+    const date=entries[item.index].date;
+    result[item.id]={index:item.index,reason:item.tied||rivals.some(other=>other.top===item.top)?'shared':item.top===1?'similar':date&&date<today?'stale':''};
+  });
+  return result;
+}
+
+// まとめて更新の1口座分。expected は「見込みどおり」を選んだ口座、exact は貼り付けた一覧から選んだ残高。
+function bulkBalanceRow(account,estimate,events,{incl=true,text='',expected=false,exact=null}={}){
   const todaySum=events.reduce((sum,ev)=>sum+ev.amt,0);
   // 今日の予定が銀行にまだ出ていなければ、予定前の残高を基準にする。
   const base=incl?estimate:estimate-todaySum;
   // 見込みがマイナスだと「-5000」が増減の入力と区別できないため、文字にせず額のまま扱う。
-  const parsed=expected?{value:base}:text.trim()?parseBalanceInput(text,base):null;
+  const parsed=expected?{value:base}:text.trim()?parseBalanceInput(text,base):exact!==null?{value:exact}:null;
   const after=parsed?parsed.value+(incl?0:todaySum):null;
   return {account,estimate,events,incl,base,expected,text,parsed,after,invalid:!expected&&!!text.trim()&&!parsed};
 }
@@ -3885,31 +3968,76 @@ function bulkBalanceUpdates(rows,restAsExpected,today=todayStr()){
   return rows.filter(row=>row.parsed||restAsExpected).map(row=>({...row.account,balance:row.parsed?row.parsed.value:row.base,balanceAsOf:today,balanceIncludesAsOfDay:row.events.length>0&&row.incl}));
 }
 // 全口座の残高を1画面で入力する。追証などで口座間のお金を動かしたあとに使う。
-function BulkBalanceDialog({accounts,estimates,todayEvents,staleDays,onSave,onClose}){
+function BulkBalanceDialog({accounts,estimates,todayEvents,staleDays,pasteNames={},onSave,onClose}){
   const [values,setValues]=useState({});
   const [included,setIncluded]=useState({});
   const [expected,setExpected]=useState({});
+  // 貼り付けた一覧と、口座ごとに選んだ行の番号。文章そのものは保存も送信もしない。
+  const [pasteOpen,setPasteOpen]=useState(false);
+  const [pasteText,setPasteText]=useState('');
+  const [pasted,setPasted]=useState(null);
+  const [picked,setPicked]=useState({});
   const inputs=useRef([]);
+  const canPaste=accounts.length>1;
+  const pickedEntry=id=>pasted?.entries[picked[id]]||null;
+  const pick=(id,index)=>{
+    setPicked(current=>{const next={...current};if(index===null)delete next[id];else next[id]=index;return next;});
+    if(index!==null){setValues(current=>({...current,[id]:''}));setExpected(current=>({...current,[id]:false}));}
+  };
+  function applyPaste(text){
+    const entries=parseBalancePaste(text);
+    if(!entries.length)return false;
+    const matches=matchPastedBalances(accounts,entries,pasteNames),sure=Object.entries(matches).filter(([,match])=>!match.reason);
+    setPasted({entries,matches});setPicked(Object.fromEntries(sure.map(([id,match])=>[id,match.index])));
+    setValues(current=>({...current,...Object.fromEntries(sure.map(([id])=>[id,''])) }));
+    setExpected(current=>({...current,...Object.fromEntries(sure.map(([id])=>[id,false]))}));
+    setPasteText('');setPasteOpen(false);
+    return true;
+  }
+  // 入力欄にいるときの Ctrl+V でも、口座一覧なら読み取る。金額だけならふつうの貼り付けのまま。
+  function onPaste(e){
+    if(!canPaste)return;
+    const text=e.clipboardData?.getData('text')||'';
+    if(/[\t\n]/.test(text.trim())&&applyPaste(text))e.preventDefault();
+  }
   useEffect(()=>{const onKey=e=>{if(e.key==='Escape')onClose();};document.addEventListener('keydown',onKey);return()=>document.removeEventListener('keydown',onKey);},[onClose]);
   const rows=accounts.map(account=>bulkBalanceRow(account,Math.round(estimates[account.id]??account.balance),todayEvents(account),
-    {incl:included[account.id]!==false,text:values[account.id]||'',expected:!!expected[account.id]}));
+    {incl:included[account.id]!==false,text:values[account.id]||'',expected:!!expected[account.id],exact:pickedEntry(account.id)?.amount??null}));
   const changed=rows.filter(row=>row.parsed);
   const totalDiff=changed.reduce((sum,row)=>sum+row.after-row.estimate,0);
   const invalid=rows.some(row=>row.invalid);
   function save(restAsExpected=false){
     const updates=bulkBalanceUpdates(rows,restAsExpected);
-    if(updates.length)onSave(updates);
+    if(!updates.length)return;
+    const used=rows.filter(row=>!row.expected&&!row.text.trim()&&pickedEntry(row.account.id));
+    onSave(updates,Object.fromEntries(used.map(row=>[row.account.id,pickedEntry(row.account.id).name])));
   }
   const signed=value=>`${value>=0?'+':'−'}¥${Math.abs(Math.round(value)).toLocaleString()}`;
   return h('div',{className:'fixed inset-0 z-[310] bg-black/60 flex items-end sm:items-center justify-center sm:px-4',onClick:e=>{if(e.target===e.currentTarget)onClose();}},
-    h('div',{role:'dialog','aria-modal':'true','aria-labelledby':'bulk-balance-title',className:'flex max-h-[92vh] w-full max-w-lg flex-col rounded-t-2xl sm:rounded-2xl bg-white dark:bg-gray-900 shadow-2xl'},
+    h('div',{role:'dialog','aria-modal':'true','aria-labelledby':'bulk-balance-title',onPaste,className:'flex max-h-[92vh] w-full max-w-lg flex-col rounded-t-2xl sm:rounded-2xl bg-white dark:bg-gray-900 shadow-2xl'},
       h('div',{className:'border-b border-gray-100 dark:border-gray-800 px-5 pt-5 pb-3'},
         h('h3',{id:'bulk-balance-title',className:'text-lg font-semibold text-gray-900 dark:text-white'},accounts.length===1?`${accounts[0].name}の残高を直す`:'残高をまとめて直す'),
-        h('p',{className:'mt-1 text-xs text-gray-600 dark:text-gray-300'},`${accounts.length===1?'':'銀行アプリの残高と違う口座だけ入力してください。'}「-50000」「+3万」のように打つと、今の見込みから増減します。`)
+        h('p',{className:'mt-1 text-xs text-gray-600 dark:text-gray-300'},`${accounts.length===1?'':'銀行アプリの残高と違う口座だけ入力してください。'}「-50000」「+3万」のように打つと、今の見込みから増減します。`),
+        canPaste&&!pasteOpen&&h('div',{className:'mt-2 flex flex-wrap items-center gap-x-3 gap-y-1'},
+          h('button',{type:'button',onClick:()=>setPasteOpen(true),className:'rounded-lg border border-indigo-200 dark:border-indigo-700 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-200 hover:bg-indigo-50 dark:hover:bg-indigo-900/30'},pasted?'貼り直す':'マネーフォワードから貼り付け'),
+          pasted&&h('p',{role:'status',className:'text-xs text-gray-600 dark:text-gray-300'},`${pasted.entries.length}件を読み取り、${Object.keys(picked).length}口座に入れました。保存するまで残高は変わりません`)
+        ),
+        canPaste&&pasteOpen&&h('div',{className:'mt-2'},
+          h('div',{className:'flex items-center justify-between gap-3'},
+            h('label',{htmlFor:'bulk-paste-text',className:'text-xs font-semibold text-gray-700 dark:text-gray-200'},'マネーフォワード MEの口座一覧をコピーして、ここに貼り付け'),
+            h('a',{href:'https://moneyforward.com/accounts',target:'_blank',rel:'noopener noreferrer',className:'shrink-0 text-xs font-semibold text-indigo-600 dark:text-indigo-300 hover:underline'},'口座一覧を開く ↗')
+          ),
+          h('textarea',{id:'bulk-paste-text',rows:3,autoFocus:true,value:pasteText,placeholder:'架空銀行　186,000円　12/24 10:20',onChange:e=>{setPasteText(e.target.value);applyPaste(e.target.value);},
+            className:'mt-1 w-full resize-none rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-xs text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-400'}),
+          pasteText.trim()&&h('p',{role:'alert',className:'mt-1 text-xs text-rose-600 dark:text-rose-400'},'口座名と金額を読み取れませんでした。口座名から金額までを含めてコピーしてください'),
+          h('button',{type:'button',onClick:()=>{setPasteOpen(false);setPasteText('');},className:'mt-1 text-xs text-gray-500 dark:text-gray-400 hover:underline'},'貼り付けをやめる')
+        )
       ),
       h('div',{className:'flex-1 overflow-y-auto px-5 py-3 space-y-3'},
         rows.map((row,index)=>{
-          const days=staleDays(row.account);
+          const days=staleDays(row.account),id=row.account.id;
+          const match=pasted?.matches[id],hint=match?.reason&&pickedEntry(id)===null&&!row.parsed&&!Object.values(picked).includes(match.index)?pasted.entries[match.index]:null;
+          const md=date=>`${date.slice(0,4)===todayStr().slice(0,4)?"":`${date.slice(0,4)}/`}${+date.slice(5,7)}/${+date.slice(8)}`,yen=value=>`${value<0?'−':''}¥${Math.abs(value).toLocaleString()}`;
           return h('div',{key:row.account.id,className:'rounded-xl border border-gray-200 dark:border-gray-700 p-3'},
             h('div',{className:'flex items-center gap-2'},
               h('span',{className:'h-2.5 w-2.5 shrink-0 rounded-full',style:{backgroundColor:row.account.color}}),
@@ -3919,13 +4047,21 @@ function BulkBalanceDialog({accounts,estimates,todayEvents,staleDays,onSave,onCl
             ),
             h('div',{className:'mt-2 flex items-center gap-2'},
               h('input',{id:`bulk-balance-${row.account.id}`,ref:el=>{inputs.current[index]=el;},autoFocus:index===0,type:'text',autoComplete:'off',enterKeyHint:index===rows.length-1?'done':'next',
-                placeholder:`例: ${row.estimate.toLocaleString()} / -50000`,value:row.expected?row.base.toLocaleString():row.text,
+                placeholder:`例: ${row.estimate.toLocaleString()} / -50000`,value:row.expected?row.base.toLocaleString():row.text||(pickedEntry(id)?pickedEntry(id).amount.toLocaleString():''),
                 'aria-invalid':row.invalid?'true':undefined,
-                onChange:e=>{const value=e.target.value;setExpected(current=>({...current,[row.account.id]:false}));setValues(current=>({...current,[row.account.id]:value}));},
+                onChange:e=>{const value=e.target.value;pick(id,null);setExpected(current=>({...current,[row.account.id]:false}));setValues(current=>({...current,[row.account.id]:value}));},
                 onKeyDown:e=>{if(e.key!=='Enter'||e.isComposing)return;e.preventDefault();const next=inputs.current[index+1];if(next)next.focus();else save();},
                 className:`min-w-0 flex-1 rounded-lg border px-3 py-2 text-sm font-semibold tabular-nums bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-400 ${row.invalid?'border-rose-400':'border-gray-300 dark:border-gray-600'}`}),
-              h('button',{type:'button','aria-pressed':row.expected,onClick:()=>{setValues(current=>({...current,[row.account.id]:''}));setExpected(current=>({...current,[row.account.id]:!row.expected}));},className:`shrink-0 rounded-lg px-2 py-2 text-xs font-semibold ${row.expected?'bg-indigo-600 text-white':'text-indigo-600 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/30'}`},'見込みどおり')
+              h('button',{type:'button','aria-pressed':row.expected,onClick:()=>{pick(id,null);setValues(current=>({...current,[row.account.id]:''}));setExpected(current=>({...current,[row.account.id]:!row.expected}));},className:`shrink-0 rounded-lg px-2 py-2 text-xs font-semibold ${row.expected?'bg-indigo-600 text-white':'text-indigo-600 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/30'}`},'見込みどおり')
             ),
+            hint&&h('div',{className:'mt-1.5 flex items-center gap-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 px-2.5 py-1.5 text-xs text-amber-800 dark:text-amber-200'},
+              h('p',{className:'min-w-0 flex-1'},`${hint.name} ${yen(hint.amount)}：${match.reason==='stale'?`MEの取得日が${md(hint.date)}で、そのあとの入出金が入っていません`:match.reason==='similar'?'口座名が一部しか一致しません':'同じ名前の候補が複数あります'}`),
+              h('button',{type:'button',onClick:()=>pick(id,match.index),className:'shrink-0 rounded-md border border-amber-300 dark:border-amber-700 bg-white dark:bg-gray-900 px-2 py-1 font-semibold'},'この金額を入れる')),
+            pasted&&h('div',{className:'mt-1.5 flex items-center gap-2 text-[11px] text-gray-500 dark:text-gray-400'},
+              h('label',{htmlFor:`bulk-paste-${id}`,className:'shrink-0'},'MEの口座'),
+              h('select',{id:`bulk-paste-${id}`,value:picked[id]===undefined?'':String(picked[id]),onChange:e=>pick(id,e.target.value===''?null:Number(e.target.value)),className:'min-w-0 flex-1 truncate rounded-md border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-1.5 py-1 text-gray-700 dark:text-gray-200'},
+                h('option',{value:''},'使わない'),
+                pasted.entries.map((entry,entryIndex)=>h('option',{key:entryIndex,value:String(entryIndex),disabled:Object.entries(picked).some(([other,value])=>other!==id&&value===entryIndex)},`${entry.name} ${yen(entry.amount)}${entry.date?`（${md(entry.date)}取得）`:''}`)))),
             row.invalid&&h('p',{className:'mt-1 text-xs text-rose-600'},'金額を読み取れません（例: 120000、-5万、+30000）'),
             row.parsed&&h('p',{className:'mt-1 text-xs text-gray-600 dark:text-gray-300 tabular-nums'},`→ ${row.after<0?'−':''}¥${Math.abs(Math.round(row.after)).toLocaleString()}（${signed(row.after-row.estimate)}）`),
             row.events.length>0&&h('label',{className:'mt-1.5 flex items-start gap-1.5 text-[11px] text-gray-600 dark:text-gray-300'},
@@ -4022,7 +4158,7 @@ function MonthBreakdownCard({ actual, forecast }){
 }
 
 // ─── Dashboard ───────────────────────────────────────
-function Dashboard({ accounts, txs, loans, dark, lowBalance=0, onLowBalanceChange, onAddTx, onBorrow, onUpdAcc, onUpdAccs, onUpdTx, onUpdAmounts, onNavigate, skippedOccurrences, onSkip, onRestore, onDeleteTx, investmentData }){
+function Dashboard({ accounts, txs, loans, dark, lowBalance=0, onLowBalanceChange, onAddTx, onBorrow, onUpdAcc, onUpdAccs, onUpdTx, onUpdAmounts, onNavigate, skippedOccurrences, onSkip, onRestore, onDeleteTx, investmentData, balancePasteNames }){
   const [pIdx,setPIdx]=useState(3);
   const [addDate,setAddDate]=useState(null);
   const [addAccId,setAddAccId]=useState(null);
@@ -4073,8 +4209,8 @@ function Dashboard({ accounts, txs, loans, dark, lowBalance=0, onLowBalanceChang
     setEditAccId(null);
   }
   function cancelBalanceEdit(){setEditAccId(null);}
-  function saveBulkBalances(list){
-    if(onUpdAccs)onUpdAccs(list);else list.forEach(account=>onUpdAcc(account));
+  function saveBulkBalances(list,names){
+    if(onUpdAccs)onUpdAccs(list,names);else list.forEach(account=>onUpdAcc(account));
     setBulkOpen(false);setEditAccId(null);
   }
   const isPast=PERIODS[pIdx].months<0;
@@ -4298,7 +4434,7 @@ function Dashboard({ accounts, txs, loans, dark, lowBalance=0, onLowBalanceChang
           tileNote(`現預金 ${signedYen(todayTotal)} ＋ 投資 ¥${Math.round(latestInvestment||0).toLocaleString()} − 借入 ¥${Math.round(totalDebt).toLocaleString()}`))
       )
     ),
-    bulkOpen&&h(BulkBalanceDialog,{accounts,estimates:Object.fromEntries(accounts.map(account=>[account.id,todayBalance(account)])),todayEvents:todayEventsFor,staleDays,onSave:saveBulkBalances,onClose:()=>setBulkOpen(false)}),
+    bulkOpen&&h(BulkBalanceDialog,{accounts,estimates:Object.fromEntries(accounts.map(account=>[account.id,todayBalance(account)])),todayEvents:todayEventsFor,staleDays,pasteNames:balancePasteNames,onSave:saveBulkBalances,onClose:()=>setBulkOpen(false)}),
     accounts.length>0&&h('div',{className:'grid lg:grid-cols-2 gap-3 items-start'},
       h('section',{className:cardCls+' min-w-0 px-4 py-3','aria-labelledby':'home-tasks-title'},
         h('div',{className:'flex min-h-8 items-center justify-between gap-3'},
@@ -6130,12 +6266,15 @@ function App({userEmail}={}){
   function updBudgets(next){setBudgets(next);persist('budgets',next);addToast('予算を保存しました');}
   function updPreferences(next){latestRef.current.preferences=next;setPreferences(next);persist('preferences',next);}
   function updSkipped(next){latestRef.current.skippedOccurrences=next;setSkippedOccurrences(next);localSet(LS_SKIPPED,JSON.stringify(next));persist('skipped',next);}
-  function saveBalances(list){
+  // pasteNames: 貼り付けで選んだ「口座ID → マネーフォワード MEでの口座名」。次に貼ったとき自動で合わせる。
+  function saveBalances(list,pasteNames={}){
     const names=list.map(item=>item.name).filter(Boolean);
     withUndo(list.length===1&&names[0]?`${names[0]}の残高を直しました`:`${list.length}口座の残高を直しました`,()=>updAcc(current=>current.map(a=>{
       const updated=list.find(item=>item.id===a.id);
       return updated?{...a,balance:updated.balance,balanceAsOf:updated.balanceAsOf,balanceIncludesAsOfDay:!!updated.balanceIncludesAsOfDay}:a;
     })));
+    const known=latestRef.current.preferences.balancePasteNames||{};
+    if(Object.entries(pasteNames).some(([id,name])=>known[id]!==name))updPreferences({...latestRef.current.preferences,balancePasteNames:{...known,...pasteNames}});
   }
   // クラウドから読み込めたときだけ、過ぎた返済の記録と仮の月給の作成を1回行う。
   const autoRanRef=useRef(false);
@@ -6375,7 +6514,7 @@ function App({userEmail}={}){
         '端末の保存領域に問題があります。同期が完了するまでページを閉じず、オンラインで再試行してください。',
         h('button',{type:'button',onClick:syncAll,className:'ml-3 font-semibold underline'},'再試行')
       ),
-      activeView==='home'&&h(Dashboard,{accounts,txs:cashflowTxs,loans,dark,lowBalance:preferences.lowBalance,
+      activeView==='home'&&h(Dashboard,{accounts,balancePasteNames:preferences.balancePasteNames,txs:cashflowTxs,loans,dark,lowBalance:preferences.lowBalance,
         onLowBalanceChange:value=>{updPreferences({...preferences,lowBalance:value});addToast(`注意ラインを¥${value.toLocaleString()}にしました`);},
         onBorrow:(loanId,deposit)=>{
           const loan=loansRef.current.find(item=>item.id===loanId);
@@ -6401,7 +6540,7 @@ function App({userEmail}={}){
         h(TxManager,{accounts,txs:txs.filter(tx=>!tx.salary),onChange:updTxs,onDelete:deleteTx,addToast,withUndo,skippedKeys:new Set(skippedOccurrences),salaryMonthly:monthlyRunRate(txs,todayStr().slice(0,7)).salary,repaymentMonthly:recurringMonthly(cashflowTxs.filter(tx=>tx.loanPlan)).expense})
       ),
       activeView==='salary'&&h(SalaryManager,{accounts,txs,onChange:updTxs,onDelete:deleteTx,addToast,prefs:preferences,onPrefs:updPreferences}),
-      activeView==='accounts'&&h(AccountManager,{accounts,onChange:updAcc,onUpdAccs:saveBalances,addToast,todayEvents:account=>accountTodayEvents(account,cashflowTxs,new Set(skippedOccurrences)),todayBalances:accounts.length?buildForecast(accounts,cashflowTxs,todayD(),new Set(skippedOccurrences))[0]||{}:{}}),
+      activeView==='accounts'&&h(AccountManager,{accounts,onChange:updAcc,onUpdAccs:saveBalances,balancePasteNames:preferences.balancePasteNames,addToast,todayEvents:account=>accountTodayEvents(account,cashflowTxs,new Set(skippedOccurrences)),todayBalances:accounts.length?buildForecast(accounts,cashflowTxs,todayD(),new Set(skippedOccurrences))[0]||{}:{}}),
       activeView==='investments'&&h(InvestmentHub,{data:investmentData,onReload:reloadInvestments,onStocksChange:updateInvestmentStocks,onEmbeddedChange:applyEmbeddedInvestmentData}),
       activeView==='loans'&&h(LoanManager,{loans,accounts,txs,onChange:updLoans,onReflectPayment:applyPayment,onUndoPayment:undoPayment,onAddTx:tx=>updTxs(current=>[...current,tx]),addToast}),
       activeView==='analysis'&&h(AnalysisView,{txs:cashflowTxs,budgets,onBudgetChange:updBudgets,skippedOccurrences,cardData,onCardDataChange:updCardData,
