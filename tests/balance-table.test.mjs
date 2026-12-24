@@ -228,10 +228,10 @@ test('給与フォームは区分と対象月に応じて支給日を設定し�
   const app = appContext();
   const props = { accounts: [{ id: 'bank', name: '千葉銀' }], txs: [], onChange: () => {}, onDelete: () => {}, addToast: () => {} };
   let tree = app.evaluate('SalaryManager')(props);
-  nodes(tree, node => node.type === 'button' && textOf(node).includes('月給を登録'))[0].props.onClick();
+  nodes(tree, node => node.type === 'button' && textOf(node).includes('月給を追加'))[0].props.onClick();
   app.resetHooks();
   tree = app.evaluate('SalaryManager')(props);
-  assert.equal(nodes(tree, node => node.type === 'button' && textOf(node).includes('賞与を登録')).length, 0);
+  assert.equal(nodes(tree, node => node.type === 'button' && textOf(node).includes('賞与を追加')).length, 0);
   const input = id => nodes(tree, node => node.type === 'input' && node.props?.id === id)[0];
   assert.equal(input('salary-pay-date').props.value, app.evaluate('salaryDefaultScheduledPayDate(todayStr().slice(0,7),"monthly")'));
 
@@ -295,7 +295,7 @@ test('千葉銀がなければ給与を保存しない', () => {
   let changes = 0;
   const props = { accounts: [{ id: 'other', name: '別の口座' }], txs: [], onChange: () => { changes++; }, onDelete: () => {}, addToast: () => {} };
   let tree = app.evaluate('SalaryManager')(props);
-  nodes(tree, node => node.type === 'button' && textOf(node).includes('月給を登録'))[0].props.onClick();
+  nodes(tree, node => node.type === 'button' && textOf(node).includes('月給を追加'))[0].props.onClick();
   app.resetHooks(); tree = app.evaluate('SalaryManager')(props);
   nodes(tree, node => node.type === 'form')[0].props.onSubmit({ preventDefault() {} });
   app.resetHooks(); tree = app.evaluate('SalaryManager')(props);
@@ -314,7 +314,7 @@ test('前月コピーは入力欄を埋め、保存操作までは取引を追�
     onChange: () => { changes++; }, onDelete: () => {}, addToast: () => {},
   };
   const first = app.evaluate('SalaryManager')(props);
-  nodes(first, node => node.type === 'button' && textOf(node).includes('月給を登録'))[0].props.onClick();
+  nodes(first, node => node.type === 'button' && textOf(node).includes('月給を追加'))[0].props.onClick();
   app.resetHooks();
   const opened = app.evaluate('SalaryManager')(props);
   const copy = nodes(opened, node => node.type === 'button' && textOf(node).includes('の月給をコピー'))[0];
@@ -357,7 +357,7 @@ test('9月の月給から5〜8月をプレビューして一括登録し、再�
   nodes(tree, node => node.type === 'button' && textOf(node) === 'まとめてコピー')[0].props.onClick();
   app.resetHooks(); tree = app.evaluate('SalaryManager')(props);
   assert.match(textOf(tree), /新規作成 0か月/);
-  assert.equal(nodes(tree, node => node.type === 'button' && textOf(node) === '0か月分を登録')[0].props.disabled, true);
+  assert.equal(nodes(tree, node => node.type === 'button' && textOf(node) === '0か月分を追加')[0].props.disabled, true);
 });
 
 test('週次内訳から除外すると、列の日付ではなく取引の発生日を使う', () => {
@@ -379,7 +379,7 @@ test('週次内訳から除外すると、列の日付ではなく取引の発�
   cell.props.onClick({ currentTarget: { getBoundingClientRect: () => ({ x: 100, y: 200, width: 100, height: 40 }) } });
   app.resetHooks();
   tree = app.evaluate('BalanceTable')(props);
-  const skip = nodes(tree, node => node.type === 'button' && node.props?.title?.includes('この回を残高推移から除外'))[0];
+  const skip = nodes(tree, node => node.type === 'button' && node.props?.['aria-label'] === '予定を先に払った')[0];
   assert.ok(skip);
   skip.props.onClick({ stopPropagation() {} });
   assert.equal(props.skipped, 'tx_2026-09-03');
@@ -449,7 +449,7 @@ test('残高表で口座の表示を切り替え、すべて非表示から復�
   assert.match(textOf(tree), /¥100/);
 });
 
-test('タッチ端末では予定件数と内訳の操作を1行で表示する', () => {
+test('タッチ端末では予定名を1行で表示する', () => {
   const app = appContext(true);
   const tree = app.evaluate('BalanceTable')({
     accounts: [{ id: 'a', name: '銀行A', color: '#000' }],
@@ -458,7 +458,7 @@ test('タッチ端末では予定件数と内訳の操作を1行で表示する'
     onCellClick: () => {},
   });
   const cell = nodes(tree, node => node.type === 'button' && node.props?.['aria-label']?.includes('銀行Aの残高'))[0];
-  assert.match(textOf(cell), /1件の予定・タップして内訳/);
+  assert.match(textOf(cell), /家賃/);
   assert.doesNotMatch(textOf(cell), /\+取引/);
 });
 
