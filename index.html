@@ -325,7 +325,13 @@ function moveScheduledTransaction(tx,fromDate,toDate,today=todayStr(),skippedKey
   else dateMoves[original]=toDate;
   const overrides={...(tx.overrides||{})};
   if(overrides[fromDate]!==undefined){overrides[toDate]=overrides[fromDate];delete overrides[fromDate];}
-  return {transaction:{...tx,dateMoves,overrides}};
+  const next={...tx,dateMoves,overrides};
+  // メールから自動で入れた額の控えも一緒に移し、移動後も自動更新を続ける。
+  if(tx.autoOverrides?.[fromDate]!==undefined){
+    const {[fromDate]:amount,...rest}=tx.autoOverrides;
+    next.autoOverrides={...rest,[toDate]:amount};
+  }
+  return {transaction:next};
 }
 
 function loanRepaymentId(loanId){return `loan-repayment:${loanId}`;}
@@ -947,7 +953,7 @@ function validateBackup(data){
   const date=(value,label,optional=false)=>{if(!(optional&&(value===undefined||value===null||value===''))&&!validTxDate(value))fail(`${label}の日付が不正です`);};
   const optionalText=(item,fields,label)=>fields.forEach(field=>{if(item[field]!==undefined&&typeof item[field]!=='string')fail(`${label}の${field}が不正です`);});
   const schedule=(item,label)=>{
-    for(const field of ['overrides','repaymentOverrides'])if(item[field]!==undefined){
+    for(const field of ['overrides','repaymentOverrides','autoOverrides'])if(item[field]!==undefined){
       if(!isDataObject(item[field]))fail(`${label}の確定額が不正です`);
       Object.entries(item[field]).forEach(([key,value])=>{date(key,label);amount(value,label,true);});
     }
@@ -1006,6 +1012,10 @@ function validateBackup(data){
   for(const field of ['notifications','autoLoanPayments','autoSalary'])if(preferences[field]!==undefined&&typeof preferences[field]!=='boolean')fail('設定の形式が不正です');
   for(const field of ['notifyDays','largePayment','lowBalance'])if(preferences[field]!==undefined)amount(preferences[field],'通知設定');
   if(preferences.salaryAutoDismissed!==undefined&&(!Array.isArray(preferences.salaryAutoDismissed)||preferences.salaryAutoDismissed.some(value=>typeof value!=='string')))fail('給与予定の設定が不正です');
+  if(preferences.cardMail!==undefined){
+    const mail=preferences.cardMail;
+    if(!isDataObject(mail)||typeof mail.url!=='string'||typeof mail.key!=='string'||!isDataObject(mail.map)||Object.values(mail.map).some(value=>typeof value!=='string'))fail('カードのメール連携の設定が不正です');
+  }
   let cardStatements;
   if(data.cardStatements!==undefined){
     cardStatements=data.cardStatements;
@@ -1114,6 +1124,91 @@ function cardPaymentOccurrence(tx,payMonth){
   const start=parseISO(`${payMonth}-01`);
   const event=expandRec(tx,start,sod(new Date(start.getFullYear(),start.getMonth()+1,0)),null)[0];
   return event?fmt(event.date):'';
+}
+// ─── カードの引き落とし額（お知らせメール） ─────────────────
+// Apps Script（gas/card-bills）がメールから取り出した金額を、定期取引の確定額へ入れる。
+const CARD_MAIL_URL=/^https:\/\/script\.google\.com\/(?:a\/macros\/[\w.-]+|macros)\/s\/[\w-]+\/exec$/;
+function cleanCardBills(data){
+  if(!isDataObject(data)||data.version!==1||!Array.isArray(data.bills))throw new Error('スクリプトの応答を読めません。スクリプトを最新の内容に更新してください');
+  return data.bills.map(bill=>{
+    const ok=isDataObject(bill)&&typeof bill.card==='string'&&bill.card.trim()&&(bill.payDate===''||validTxDate(bill.payDate))&&validTxDate(bill.sentDate)
+      &&(bill.amount===null||(Number.isSafeInteger(bill.amount)&&bill.amount>=0))&&Number.isFinite(bill.receivedAt);
+    if(!ok)throw new Error('スクリプトの応答に正しくない金額か日付があります');
+    return {id:String(bill.id),card:bill.card.trim(),payDate:bill.payDate,sentDate:bill.sentDate,receivedAt:bill.receivedAt,amount:bill.amount,provisional:!!bill.provisional};
+  });
+}
+async function fetchCardBills({url,key}){
+  if(!CARD_MAIL_URL.test(url||''))throw new Error('URLは https://script.google.com/macros/s/…/exec の形で入力してください');
+  if(!key)throw new Error('合言葉を入力してください');
+  let text;
+  try{
+    // JSON の Content-Type を付けないことで、ブラウザの事前確認（Apps Script は未対応）を避ける。
+    const response=await fetch(url,{method:'POST',body:JSON.stringify({key}),credentials:'omit',cache:'no-store',signal:typeof AbortSignal!=='undefined'&&AbortSignal.timeout?AbortSignal.timeout(60000):undefined});
+    text=await response.text();
+  }catch{throw new Error('スクリプトと通信できませんでした。URLと通信状況を確認してください');}
+  let data;
+  try{data=JSON.parse(text);}catch{throw new Error('スクリプトから金額を受け取れません。デプロイの「アクセスできるユーザー」が「全員」か確認してください');}
+  if(data?.error==='unauthorized')throw new Error('合言葉が違います。スクリプトの実行ログに出た合言葉を入力してください');
+  if(data?.error==='not_configured')throw new Error('スクリプトの準備が終わっていません。スクリプトで setup を実行してください');
+  if(data?.error)throw new Error('スクリプトがメールを読めませんでした。スクリプトの実行ログを確認してください');
+  return cleanCardBills(data);
+}
+// カードの引き落としとして選べる定期取引。
+function cardPaymentCandidates(txs){
+  return txs.filter(tx=>tx.recurring&&tx.type==='expense'&&!tx.loanPlan&&!tx.loanPayment);
+}
+// メールの金額が入る回。引落日があれば同じ月、なければ受信日の次の回。
+function cardBillOccurrence(tx,bill){
+  if(bill.payDate)return cardPaymentOccurrence(tx,bill.payDate.slice(0,7));
+  const sent=sod(parseISO(bill.sentDate)),event=expandRec(tx,sent,addDays(sent,35),null)[0];
+  return event?fmt(event.date):'';
+}
+function applyCardBills(txs,bills,map={},skippedKeys=new Set()){
+  const candidates=new Map(cardPaymentCandidates(txs).map(tx=>[tx.id,tx]));
+  const groups=new Map(),unmapped=new Set(),unreadable=[];
+  bills.forEach(bill=>{
+    if(map[bill.card]==='')return;
+    if(bill.amount===null){unreadable.push({card:bill.card,sentDate:bill.sentDate});return;}
+    const tx=candidates.get(map[bill.card]);
+    if(!tx){unmapped.add(bill.card);return;}
+    const date=cardBillOccurrence(tx,bill);
+    if(!date||!expandRec(tx,parseISO(date),parseISO(date),skippedKeys).length)return;
+    const key=`${tx.id}_${date}`,group=groups.get(key)||{tx,date,cards:new Map()};
+    const known=group.cards.get(bill.card);
+    // 確定を仮確定より優先し、同じ種類なら新しいメールを使う。
+    if(!known||(known.provisional!==bill.provisional?known.provisional:bill.receivedAt>known.receivedAt))group.cards.set(bill.card,bill);
+    groups.set(key,group);
+  });
+  const updates=new Map(),applied=[],kept=[];
+  groups.forEach(({tx,date,cards})=>{
+    const used=[...cards.values()],amount=used.reduce((sum,bill)=>sum+bill.amount,0);
+    const next=updates.get(tx.id)||tx,current=next.overrides?.[date],auto=next.autoOverrides?.[date];
+    if(current===amount)return;
+    const row={txId:tx.id,label:tx.label,date,amount,provisional:used.some(bill=>bill.provisional),count:used.length,expected:Object.values(map).filter(id=>id===tx.id).length};
+    // 控えと違う額（取り消しを含む）は手で決めたものなので触らない。
+    if(current!==auto){kept.push(row);return;}
+    updates.set(tx.id,{...setOccurrenceAmount(next,date,amount),autoOverrides:{...(next.autoOverrides||{}),[date]:amount}});
+    applied.push(row);
+  });
+  const byDate=(a,b)=>a.date.localeCompare(b.date);
+  return {txs:updates.size?txs.map(tx=>updates.get(tx.id)||tx):txs,applied:applied.sort(byDate),kept:kept.sort(byDate),unmapped:[...unmapped],unreadable};
+}
+// 対応先を変える前に、そのカードのメールから入れた額を元の取引から取り消す。手で直した額は残す。
+function clearAutoCardAmounts(txs,bills,card,txId){
+  return txs.map(tx=>{
+    if(tx.id!==txId||!tx.autoOverrides)return tx;
+    const overrides={...(tx.overrides||{})},autoOverrides={...tx.autoOverrides};
+    bills.filter(bill=>bill.card===card).forEach(bill=>{
+      const date=cardBillOccurrence(tx,bill);
+      if(!date||autoOverrides[date]===undefined||overrides[date]!==autoOverrides[date])return;
+      delete overrides[date];delete autoOverrides[date];
+    });
+    return {...tx,overrides,autoOverrides};
+  });
+}
+function cardBillText(row){
+  const notes=[row.provisional&&'仮確定',row.count<row.expected&&`${row.expected}枚中${row.count}枚分`].filter(Boolean);
+  return `${row.label} ${row.date.slice(5).replace('-','/')} ¥${row.amount.toLocaleString()}${notes.length?`（${notes.join('・')}）`:''}`;
 }
 function csvDate(value){
   const m=String(value||'').trim().match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})$/);
@@ -4281,7 +4376,50 @@ function AnalysisView({txs,budgets,onBudgetChange,skippedOccurrences,cardData=EM
   );
 }
 
-function PreferencesModal({onClose,dark,setDark,syncStatus,onRetry,accounts,txs,loans,budgets,cardData,skipped,prefs,onPrefs,onRestore,onCsvImport,userEmail}){
+function CardMailSettings({config,status,txs,onConnect,onMapChange,onDisconnect}){
+  const [url,setUrl]=useState(config?.url||'');
+  const [key,setKey]=useState(config?.key||'');
+  const connected=!!config?.url,loading=status.state==='loading',map=config?.map||{};
+  const candidates=cardPaymentCandidates(txs);
+  const latest=new Map();
+  (status.bills||[]).forEach(bill=>{const known=latest.get(bill.card);if(!known||bill.receivedAt>known.receivedAt)latest.set(bill.card,bill);});
+  const kept=(status.result?.kept||[]);
+  const describe=bill=>{
+    if(bill.amount===null)return `${fmtDisp(bill.sentDate)} のメールに金額がありません。三井住友カードは、Vpassで「お支払い合計額」のメール表示をオンにしてください`;
+    return `${bill.payDate?`${fmtDisp(bill.payDate)} 引落`:`${fmtDisp(bill.sentDate)} 受信`} ¥${bill.amount.toLocaleString()}${bill.provisional?'（仮確定）':''}`;
+  };
+  return h('section',{className:cardCls+' p-4','aria-labelledby':'card-mail-title'},
+    h('h3',{id:'card-mail-title',className:'text-sm font-semibold text-gray-800 dark:text-gray-100 mb-1'},'カードの引き落とし額（メールから自動反映）'),
+    h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mb-3'},'アプリを開いたときに、カード会社のお知らせメールの金額を定期取引へ入れます。手で確定した金額は変えません。',
+      h('a',{href:'https://github.com/Hide921/cashflow-app/blob/main/docs/card-mail-setup.md',target:'_blank',rel:'noreferrer',className:'ml-1 font-semibold text-indigo-700 dark:text-indigo-300 underline'},'準備の手順')),
+    h('form',{className:'space-y-3',onSubmit:e=>{e.preventDefault();if(!loading)onConnect({url:url.trim(),key:key.trim()});}},
+      h('div',null,h('label',{htmlFor:'card-mail-url',className:'text-xs text-gray-500 dark:text-gray-400'},'スクリプトのURL'),
+        h('input',{id:'card-mail-url',type:'url',value:url,onChange:e=>setUrl(e.target.value),placeholder:'https://script.google.com/macros/s/…/exec',autoComplete:'off',className:inputCls})),
+      h('div',null,h('label',{htmlFor:'card-mail-key',className:'text-xs text-gray-500 dark:text-gray-400'},'合言葉'),
+        h('input',{id:'card-mail-key',type:'password',value:key,onChange:e=>setKey(e.target.value),autoComplete:'off',className:inputCls})),
+      h('div',{className:'flex flex-wrap items-center gap-3'},
+        h('button',{type:'submit',disabled:loading,className:'rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white disabled:opacity-60'},loading?'メールを確認しています…':connected?'今すぐ確認':'接続して確認'),
+        connected&&h('button',{type:'button',onClick:()=>{if(window.confirm('自動反映をやめますか？反映済みの金額はそのまま残ります。')){onDisconnect();setUrl('');setKey('');}},className:'text-xs font-semibold text-rose-600 dark:text-rose-400'},'自動反映をやめる'))
+    ),
+    status.error&&h('p',{role:'alert',className:'mt-3 text-xs text-rose-700 dark:text-rose-300'},status.error),
+    connected&&status.bills&&h('div',{className:'mt-4 border-t border-gray-100 dark:border-gray-700 pt-3'},
+      !latest.size&&h('p',{className:'text-xs text-gray-500 dark:text-gray-400'},'直近45日のお知らせメールは見つかりませんでした'),
+      latest.size>0&&!candidates.length&&h('p',{className:'mb-2 text-xs text-amber-700 dark:text-amber-300'},'反映先になる定期の支出がありません。先に「取引」でカードの引き落としを登録してください'),
+      h('ul',{className:'space-y-3'},[...latest.values()].map((bill,index)=>{
+        const target=map[bill.card],value=target===''?'__ignore':candidates.some(tx=>tx.id===target)?target:'__unset';
+        return h('li',{key:bill.card},
+          h('label',{htmlFor:`card-mail-map-${index}`,className:'block text-sm text-gray-800 dark:text-gray-100'},bill.card),
+          h('p',{className:`mb-1 text-xs ${bill.amount===null?'text-amber-700 dark:text-amber-300':'text-gray-500 dark:text-gray-400'}`},describe(bill)),
+          h('select',{id:`card-mail-map-${index}`,value,disabled:loading,className:selectCls,onChange:e=>onMapChange(bill.card,e.target.value==='__unset'?null:e.target.value==='__ignore'?'':e.target.value)},
+            h('option',{value:'__unset'},'反映先を選ぶ'),
+            candidates.map(tx=>h('option',{key:tx.id,value:tx.id},`${tx.label}（${parseISO(tx.startDate).getDate()}日ごろ・概算 ¥${Number(tx.amount).toLocaleString()}）`)),
+            h('option',{value:'__ignore'},'反映しない')));
+      })),
+      kept.length>0&&h('p',{className:'mt-3 text-xs text-gray-500 dark:text-gray-400'},`手で決めた金額を優先しました（メールの金額: ${kept.map(cardBillText).join('、')}）`)
+    )
+  );
+}
+function PreferencesModal({onClose,dark,setDark,syncStatus,onRetry,accounts,txs,loans,budgets,cardData,skipped,prefs,onPrefs,onRestore,onCsvImport,userEmail,cardMailStatus,onCardMailConnect,onCardMailMap,onCardMailDisconnect}){
   const [message,setMessage]=useState('');
   const dialogRef=useModalDialog(true,onClose);
   function readFile(file,handler){
@@ -4315,6 +4453,7 @@ function PreferencesModal({onClose,dark,setDark,syncStatus,onRetry,accounts,txs,
             h('span',null,h('span',{className:'block text-sm text-gray-700 dark:text-gray-200'},label),h('span',{className:'block text-xs text-gray-400 mt-0.5'},hint))
           ))
         ),
+        h(CardMailSettings,{config:prefs.cardMail,status:cardMailStatus,txs,onConnect:onCardMailConnect,onMapChange:onCardMailMap,onDisconnect:onCardMailDisconnect}),
         h('section',{className:cardCls+' p-4'},
           h('h3',{className:'text-sm font-semibold text-gray-800 dark:text-gray-100 mb-1'},'残高の注意ライン'),
           h('p',{className:'text-xs text-gray-400 mb-3'},'口座に最低限残しておきたい額です。これを下回る日を警告し、「次の給料日まで使えるお金」もこの額を残して計算します。0円ならマイナスになる日だけ警告します。'),
@@ -5276,6 +5415,9 @@ function App({userEmail}={}){
   const [localSaveFailed,setLocalSaveFailed]=useState(false);
   const [toasts,setToasts]=useState([]);
   const [cardData,setCardData]=useState(EMPTY_CARD_DATA);
+  const [cardMailStatus,setCardMailStatus]=useState({state:'idle',bills:null,result:null,error:''});
+  // メールの取得には数秒かかるため、反映するときは最新の設定と予定を見る。
+  const latestRef=useRef({});latestRef.current={preferences,skippedOccurrences};
   const saveQueues=useRef({});
   const saveQueuesBusy=useRef({});
   const volatilePending=useRef({});
@@ -5551,6 +5693,56 @@ function App({userEmail}={}){
     }
     if(messages.length)addToast(messages.join(' ／ '));
   },[loading]);
+  function reflectCardBills(bills,map,base=txsRef.current){
+    const result=applyCardBills(base,bills,map,new Set(latestRef.current.skippedOccurrences));
+    if(result.txs!==txsRef.current)updTxs(result.txs);
+    setCardMailStatus({state:'done',bills,result,error:''});
+    if(result.applied.length)addToast(`カードの引き落とし額を反映: ${result.applied.map(cardBillText).join('、')}`);
+    return result;
+  }
+  async function syncCardMail({url,key}){
+    setCardMailStatus(current=>({...current,state:'loading',error:''}));
+    let bills;
+    try{bills=await fetchCardBills({url,key});}
+    catch(error){setCardMailStatus(current=>({...current,state:'error',error:error.message}));return error.message;}
+    // 待っている間に他の端末が保存していたら、古い内容で上書きせず再読み込みを促す。
+    try{
+      await Promise.all(Object.values(saveQueues.current));
+      const stamps=await loadRemoteStamps();
+      if(remoteStamps.transactions!==undefined&&stamps.transactions!==remoteStamps.transactions){
+        setCardMailStatus(current=>({...current,state:'error',error:'他の端末でデータが更新されています。再読み込みしてから確認してください'}));
+        checkRemoteChanges();
+        return '';
+      }
+    }catch{}
+    const saved=latestRef.current.preferences.cardMail,map=saved?.map||{};
+    if(saved?.url!==url||saved?.key!==key)updPreferences({...latestRef.current.preferences,cardMail:{url,key,map}});
+    const {unmapped}=reflectCardBills(bills,map);
+    if(unmapped.length)addToast(`${unmapped.length}枚のカードの反映先が未設定です。設定の「カードの引き落とし額」で選んでください`);
+    return '';
+  }
+  function updCardMailMap(card,txId){
+    const prefs=latestRef.current.preferences,config=prefs.cardMail,bills=cardMailStatus.bills;
+    if(!config||!bills)return;
+    const previous=config.map[card],map={...config.map};
+    if(txId===null)delete map[card];else map[card]=txId;
+    updPreferences({...prefs,cardMail:{...config,map}});
+    reflectCardBills(bills,map,previous?clearAutoCardAmounts(txsRef.current,bills,card,previous):txsRef.current);
+  }
+  function disconnectCardMail(){
+    const {cardMail,...rest}=latestRef.current.preferences;
+    updPreferences(rest);
+    setCardMailStatus({state:'idle',bills:null,result:null,error:''});
+    addToast('カードの引き落とし額の自動反映をやめました');
+  }
+  const cardMailRanRef=useRef(false);
+  useEffect(()=>{
+    if(loading||loadFailedRef.current||cardMailRanRef.current)return;
+    cardMailRanRef.current=true;
+    const config=preferences.cardMail;
+    if(!config?.url||!navigator.onLine)return;
+    syncCardMail(config).then(error=>{if(error)addToast(`カードの引き落とし額を確認できませんでした: ${error}`,'error');});
+  },[loading]);
   async function reloadInvestments(){
     setInvestmentData(current=>({...current,loading:true,error:''}));
     try{
@@ -5626,7 +5818,9 @@ function App({userEmail}={}){
     if(!window.confirm(`口座${next.accounts.length}件・取引${next.transactions.length}件・借入${next.loans.length}件で現在のデータを置き換えますか？復元前の控えを端末に保存します。`))return;
     try{stageBackupRestore(next,{accounts:accountsRef.current,transactions:txsRef.current,loans:loansRef.current,budgets,skipped:skippedOccurrences,preferences,cardStatements:cardData});}catch(error){addToast(error.message,'error');return;}
     data=next;
-    const nextLoans=next.loans,nextBudgets=next.budgets,nextSkipped=next.skipped,nextPrefs=next.preferences;
+    const nextLoans=next.loans,nextBudgets=next.budgets,nextSkipped=next.skipped,
+      // 連携前のバックアップを復元しても、メールの自動反映は続ける。
+      nextPrefs=!next.preferences.cardMail&&preferences.cardMail?{...next.preferences,cardMail:preferences.cardMail}:next.preferences;
     accountsRef.current=data.accounts;txsRef.current=data.transactions;loansRef.current=nextLoans;setAccounts(data.accounts);setTxs(data.transactions);setLoans(nextLoans);setBudgets(nextBudgets);setSkippedOccurrences(nextSkipped);setPreferences(nextPrefs);
     persist('accounts',data.accounts);persist('transactions',data.transactions);persist('loans',nextLoans);persist('budgets',nextBudgets);persist('skipped',nextSkipped);persist('preferences',nextPrefs);
     if(next.cardStatements){setCardData(next.cardStatements);persist('cardStatements',next.cardStatements);}
@@ -5736,7 +5930,7 @@ function App({userEmail}={}){
       activeView==='analysis'&&h(AnalysisView,{txs:cashflowTxs,budgets,onBudgetChange:updBudgets,skippedOccurrences,cardData,onCardDataChange:updCardData,
         onConfirmCardAmount:({txId,date,amount})=>updTxs(current=>current.map(tx=>tx.id===txId?setOccurrenceAmount(tx,date,amount):tx))})
     ),
-    showSettings&&h(PreferencesModal,{onClose:()=>setShowSettings(false),dark,setDark,syncStatus,onRetry:syncAll,accounts,txs,loans,budgets,cardData,skipped:skippedOccurrences,prefs:preferences,onPrefs:updPreferences,onRestore:restoreBackup,onCsvImport:importCsv,userEmail}),
+    showSettings&&h(PreferencesModal,{onClose:()=>setShowSettings(false),dark,setDark,syncStatus,onRetry:syncAll,accounts,txs,loans,budgets,cardData,skipped:skippedOccurrences,prefs:preferences,onPrefs:updPreferences,onRestore:restoreBackup,onCsvImport:importCsv,userEmail,cardMailStatus,onCardMailConnect:syncCardMail,onCardMailMap:updCardMailMap,onCardMailDisconnect:disconnectCardMail}),
     h(Toast,{toasts})
   );
 }
