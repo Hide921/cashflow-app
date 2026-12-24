@@ -3435,37 +3435,43 @@ function AddTxModal({ date, accounts, dark, onSave, onClose, initAccountId, edit
 function netCls(n){ return n>=0?'text-emerald-600 dark:text-emerald-400':'text-rose-500 dark:text-rose-400'; }
 function fmtSigned(n){ return `${n>=0?'+':'−'}¥${Math.abs(n).toLocaleString()}`; }
 
+// まとめて更新の1口座分。expected は「見込みどおり」を選んだ口座。
+function bulkBalanceRow(account,estimate,events,{incl=true,text='',expected=false}={}){
+  const todaySum=events.reduce((sum,ev)=>sum+ev.amt,0);
+  // 今日の予定が銀行にまだ出ていなければ、予定前の残高を基準にする。
+  const base=incl?estimate:estimate-todaySum;
+  // 見込みがマイナスだと「-5000」が増減の入力と区別できないため、文字にせず額のまま扱う。
+  const parsed=expected?{value:base}:text.trim()?parseBalanceInput(text,base):null;
+  const after=parsed?parsed.value+(incl?0:todaySum):null;
+  return {account,estimate,events,incl,base,expected,text,parsed,after,invalid:!expected&&!!text.trim()&&!parsed};
+}
+// restAsExpected なら、入力していない口座も見込みどおりとして保存する。
+function bulkBalanceUpdates(rows,restAsExpected,today=todayStr()){
+  if(rows.some(row=>row.invalid))return [];
+  return rows.filter(row=>row.parsed||restAsExpected).map(row=>({...row.account,balance:row.parsed?row.parsed.value:row.base,balanceAsOf:today,balanceIncludesAsOfDay:row.events.length>0&&row.incl}));
+}
 // 全口座の残高を1画面で入力する。追証などで口座間のお金を動かしたあとに使う。
 function BulkBalanceDialog({accounts,estimates,todayEvents,staleDays,onSave,onClose}){
   const [values,setValues]=useState({});
   const [included,setIncluded]=useState({});
+  const [expected,setExpected]=useState({});
   const inputs=useRef([]);
   useEffect(()=>{const onKey=e=>{if(e.key==='Escape')onClose();};document.addEventListener('keydown',onKey);return()=>document.removeEventListener('keydown',onKey);},[onClose]);
-  const rows=accounts.map(account=>{
-    const estimate=Math.round(estimates[account.id]??account.balance);
-    const events=todayEvents(account);
-    const todaySum=events.reduce((sum,ev)=>sum+ev.amt,0);
-    const incl=included[account.id]!==false;
-    // 今日の予定が銀行にまだ出ていなければ、予定前の残高を基準にする。
-    const base=incl?estimate:estimate-todaySum;
-    const text=values[account.id]||'';
-    const parsed=text.trim()?parseBalanceInput(text,base):null;
-    const after=parsed?parsed.value+(incl?0:todaySum):null;
-    return {account,estimate,events,incl,text,parsed,after,invalid:!!text.trim()&&!parsed};
-  });
+  const rows=accounts.map(account=>bulkBalanceRow(account,Math.round(estimates[account.id]??account.balance),todayEvents(account),
+    {incl:included[account.id]!==false,text:values[account.id]||'',expected:!!expected[account.id]}));
   const changed=rows.filter(row=>row.parsed);
   const totalDiff=changed.reduce((sum,row)=>sum+row.after-row.estimate,0);
   const invalid=rows.some(row=>row.invalid);
-  function save(){
-    if(!changed.length||invalid)return;
-    onSave(changed.map(row=>({...row.account,balance:row.parsed.value,balanceAsOf:todayStr(),balanceIncludesAsOfDay:row.events.length>0&&row.incl})));
+  function save(restAsExpected=false){
+    const updates=bulkBalanceUpdates(rows,restAsExpected);
+    if(updates.length)onSave(updates);
   }
   const signed=value=>`${value>=0?'+':'−'}¥${Math.abs(Math.round(value)).toLocaleString()}`;
   return h('div',{className:'fixed inset-0 z-[310] bg-black/60 flex items-end sm:items-center justify-center sm:px-4',onClick:e=>{if(e.target===e.currentTarget)onClose();}},
     h('div',{role:'dialog','aria-modal':'true','aria-labelledby':'bulk-balance-title',className:'flex max-h-[92vh] w-full max-w-lg flex-col rounded-t-2xl sm:rounded-2xl bg-white dark:bg-gray-900 shadow-2xl'},
       h('div',{className:'border-b border-gray-100 dark:border-gray-800 px-5 pt-5 pb-3'},
         h('h3',{id:'bulk-balance-title',className:'text-lg font-semibold text-gray-900 dark:text-white'},'残高をまとめて更新'),
-        h('p',{className:'mt-1 text-xs text-gray-600 dark:text-gray-300'},'変わった口座だけ入力してください。銀行アプリの残高のほか、「-50000」「+3万」のように打つと今の残高から増減します。')
+        h('p',{className:'mt-1 text-xs text-gray-600 dark:text-gray-300'},'銀行アプリの残高と違う口座だけ入力してください。「-50000」「+3万」のように打つと、今の見込みから増減します。')
       ),
       h('div',{className:'flex-1 overflow-y-auto px-5 py-3 space-y-3'},
         rows.map((row,index)=>{
@@ -3475,19 +3481,19 @@ function BulkBalanceDialog({accounts,estimates,todayEvents,staleDays,onSave,onCl
               h('span',{className:'h-2.5 w-2.5 shrink-0 rounded-full',style:{backgroundColor:row.account.color}}),
               h('label',{htmlFor:`bulk-balance-${row.account.id}`,className:'min-w-0 flex-1 truncate text-sm font-semibold text-gray-800 dark:text-gray-100'},row.account.name),
               days!==null&&days>=STALE_BALANCE_DAYS&&h('span',{className:'rounded-full bg-amber-100 dark:bg-amber-900/40 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300'},`${days}日前`),
-              h('span',{className:'text-xs text-gray-500 dark:text-gray-400 tabular-nums'},`今 ¥${row.estimate.toLocaleString()}`)
+              h('span',{className:'text-xs text-gray-500 dark:text-gray-400 tabular-nums'},`見込み ${row.estimate<0?'−':''}¥${Math.abs(row.estimate).toLocaleString()}`)
             ),
             h('div',{className:'mt-2 flex items-center gap-2'},
               h('input',{id:`bulk-balance-${row.account.id}`,ref:el=>{inputs.current[index]=el;},type:'text',autoComplete:'off',enterKeyHint:index===rows.length-1?'done':'next',
-                placeholder:`例: ${row.estimate.toLocaleString()} / -50000`,value:row.text,
+                placeholder:`例: ${row.estimate.toLocaleString()} / -50000`,value:row.expected?row.base.toLocaleString():row.text,
                 'aria-invalid':row.invalid?'true':undefined,
-                onChange:e=>{const value=e.target.value;setValues(current=>({...current,[row.account.id]:value}));},
+                onChange:e=>{const value=e.target.value;setExpected(current=>({...current,[row.account.id]:false}));setValues(current=>({...current,[row.account.id]:value}));},
                 onKeyDown:e=>{if(e.key!=='Enter'||e.isComposing)return;e.preventDefault();const next=inputs.current[index+1];if(next)next.focus();else save();},
                 className:`min-w-0 flex-1 rounded-lg border px-3 py-2 text-sm font-semibold tabular-nums bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-400 ${row.invalid?'border-rose-400':'border-gray-300 dark:border-gray-600'}`}),
-              h('button',{type:'button',onClick:()=>setValues(current=>({...current,[row.account.id]:String(row.incl?row.estimate:row.estimate-row.events.reduce((sum,ev)=>sum+ev.amt,0))})),className:'shrink-0 rounded-lg px-2 py-2 text-xs font-semibold text-indigo-600 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/30'},'変わらない')
+              h('button',{type:'button','aria-pressed':row.expected,onClick:()=>{setValues(current=>({...current,[row.account.id]:''}));setExpected(current=>({...current,[row.account.id]:!row.expected}));},className:`shrink-0 rounded-lg px-2 py-2 text-xs font-semibold ${row.expected?'bg-indigo-600 text-white':'text-indigo-600 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/30'}`},'見込みどおり')
             ),
             row.invalid&&h('p',{className:'mt-1 text-xs text-rose-600'},'金額を読み取れません（例: 120000、-5万、+30000）'),
-            row.parsed&&h('p',{className:'mt-1 text-xs text-gray-600 dark:text-gray-300 tabular-nums'},`→ ¥${Math.round(row.after).toLocaleString()}（${signed(row.after-row.estimate)}）`),
+            row.parsed&&h('p',{className:'mt-1 text-xs text-gray-600 dark:text-gray-300 tabular-nums'},`→ ${row.after<0?'−':''}¥${Math.abs(Math.round(row.after)).toLocaleString()}（${signed(row.after-row.estimate)}）`),
             row.events.length>0&&h('label',{className:'mt-1.5 flex items-start gap-1.5 text-[11px] text-gray-600 dark:text-gray-300'},
               h('input',{type:'checkbox',className:'mt-0.5',checked:row.incl,onChange:e=>{const checked=e.target.checked;setIncluded(current=>({...current,[row.account.id]:checked}));}}),
               `今日の予定（${row.events.map(ev=>`${ev.tx.label} ${signed(ev.amt)}`).join('・')}）は銀行の残高にもう反映されている`)
@@ -3496,9 +3502,10 @@ function BulkBalanceDialog({accounts,estimates,todayEvents,staleDays,onSave,onCl
       ),
       h('div',{className:'border-t border-gray-100 dark:border-gray-800 px-5 py-3'},
         changed.length>0&&h('p',{className:'mb-2 text-xs text-gray-600 dark:text-gray-300 tabular-nums'},`${changed.length}口座・合計の増減 ${signed(totalDiff)}`),
+        changed.length<rows.length&&h('button',{type:'button',onClick:()=>save(true),disabled:invalid,className:'mb-2 w-full rounded-xl border border-indigo-300 dark:border-indigo-700 px-4 py-2.5 text-sm font-semibold text-indigo-700 dark:text-indigo-200 disabled:opacity-40 disabled:cursor-not-allowed'},changed.length?`残り${rows.length-changed.length}口座は見込みどおりで保存`:'全部見込みどおりで保存'),
         h('div',{className:'flex justify-end gap-2'},
           h('button',{type:'button',onClick:onClose,className:'rounded-xl px-4 py-2 text-sm font-medium text-gray-600 dark:text-gray-300'},'キャンセル'),
-          h('button',{type:'button',onClick:save,disabled:!changed.length||invalid,className:'rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40 disabled:cursor-not-allowed'},changed.length?`${changed.length}口座を保存`:'保存')
+          h('button',{type:'button',onClick:()=>save(),disabled:!changed.length||invalid,className:'rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40 disabled:cursor-not-allowed'},changed.length?`${changed.length}口座を保存`:'保存')
         )
       )
     )
