@@ -75,6 +75,16 @@ test('取得日が古い、名前が一部だけ一致、候補が複数のと�
   assert.deepEqual(match(same, '架空銀行\t186,000円\t12/24'), { x: [186000, 'shared'], y: [186000, 'shared'] });
 });
 
+test('名前が変わった銀行は旧名や略称でも同じ口座とみなし、同じ系列の証券などは勧めない', () => {
+  const list = 'SBI証券\t9,000円\t12/24\nドコモSMTBネット銀行\t1,000円\t12/24\nSBI新生銀行\t8,000円\t12/24';
+  for (const name of ['SBI', '住信SBIネット銀行', '住信SBI', 'SBIネット銀行', 'ドコモ銀行', 'ドコモSMTBネット銀行'])
+    assert.deepEqual(match([{ id: 'x', name, bankName: '' }], list), { x: [1000, ''] }, name);
+  assert.deepEqual(match([{ id: 'x', name: '生活用', bankName: '住信SBIネット銀行' }], list), { x: [1000, ''] });
+  assert.deepEqual(match([{ id: 'x', name: 'SBI', bankName: '' }, { id: 'y', name: 'SBI証券', bankName: '' }, { id: 'z', name: 'SBI新生銀行', bankName: '' }], list), { x: [1000, ''], y: [9000, ''], z: [8000, ''] });
+  assert.deepEqual(match([{ id: 'x', name: 'SBI', bankName: '' }], 'ドコモSMTBネット銀行\t1,000円\t12/20'), { x: [1000, 'stale'] });
+  assert.deepEqual(match([{ id: 'x', name: 'SBI', bankName: '' }], 'SBI証券\t9,000円\t12/24\nドコモ\t500円\t12/24'), {});
+});
+
 test('前に選んだ組み合わせを優先し、その金額をほかの口座には勧めない', () => {
   const same = [{ id: 'x', name: '生活用', bankName: '架空銀行' }, { id: 'y', name: '貯金用', bankName: '架空銀行' }];
   assert.deepEqual(match(same, '架空銀行\t186,000円\t12/24', { y: '架空銀行' }), { y: [186000, ''] });
