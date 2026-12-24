@@ -345,7 +345,7 @@ test('直近予定から定期取引の金額確定を開始できる', () => {
   const button = findElement(render(), node => node.type === 'button' && node.props.children.includes('金額確定'));
   assert.ok(button);
   button.props.onClick();
-  const dialog = findNode(render(), 'ConfirmAmountDialog');
+  const dialog = findNode(render(), 'OccurrenceDialog');
   assert.ok(dialog);
   assert.equal(dialog.props.date, date);
 });
