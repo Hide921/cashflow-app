@@ -3928,8 +3928,10 @@ function parseBalancePaste(text,today=todayStr()){
 }
 // 貼り付けた金額を口座に割り当てる。reason があるものは自動で入れず、確かめてもらう。
 // stale: 取得日が今日より前 / similar: 名前が一部だけ一致 / shared: 候補が1つに決まらない
+// 住信SBIネット銀行は「ドコモSMTBネット銀行」に名前が変わった。旧名や略称のままの口座も同じ銀行として扱う。
+const RENAMED_BANK=/^(?:(?:住信)?sbi(?:ネット)?(?:銀行)?|ドコモ(?:smtb)?(?:ネット)?銀行|ドコモsmtb(?:ネット)?)$/;
 function matchPastedBalances(accounts,entries,remembered={},today=todayStr()){
-  const base=key=>key.replace(/(?:銀行|銀|信用金庫|信金|信用組合|信組|bank)$/,'');
+  const base=key=>RENAMED_BANK.test(key)?'(旧住信sbi)':key.replace(/(?:銀行|銀|信用金庫|信金|信用組合|信組|bank)$/,'');
   const score=(account,entry)=>{
     if(remembered[account.id]&&entry.names.includes(remembered[account.id]))return 4;
     const wanted=[account.name,account.bankName].map(pasteNameKey).filter(Boolean),found=entry.names.map(pasteNameKey);
