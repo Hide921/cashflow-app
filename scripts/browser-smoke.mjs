@@ -62,7 +62,7 @@ try{
   await page.waitForFunction(()=>getComputedStyle(document.querySelector('header')).position==='sticky');
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'スマホで画面全体が横にはみ出していない');
   await page.getByRole('button',{name:'ダークモードに切替'}).click();
-  await page.getByRole('button',{name:'＋ 月給を登録',exact:true}).click();
+  await page.getByRole('button',{name:'＋ 月給を追加',exact:true}).click();
   await page.locator('#salary-pay-date').fill('2026-05-06');
   await page.getByText('振込日: 2026/05/01(金)（土日祝のため繰上げ）',{exact:true}).waitFor();
   await page.screenshot({path:path.join(output,'salary-mobile-dark.png'),fullPage:true});

@@ -227,15 +227,12 @@ test('支払済みの単発取引は直近予定から消える', () => {
 test('取引管理からの削除は共通の削除処理を呼ぶ', () => {
   const app = appContext();
   const tx = { id: 'target', label: '家賃', type: 'expense', amount: 100, startDate: '2026-09-27' };
-  app.state[6] = tx;
   app.context.testTx = tx;
   let deleted;
   app.context.onDelete = id => { deleted = id; };
   app.context.onChange = () => { throw new Error('共通削除処理を迂回した'); };
   const tree = app.evaluate('TxManager({accounts:[],txs:[testTx],onChange,onDelete,addToast:()=>{}})');
-  const confirm = tree.props.children.find(child => child?.type?.name === 'ConfirmDialog');
-  assert.ok(confirm);
-  confirm.props.onConfirm();
+  findNode(tree, 'RowMenu').props.items.at(-1).run();
   assert.equal(deleted, 'target');
 });
 
@@ -256,7 +253,7 @@ test('残高編集では空欄を保存できず、0円は保存できる', () =
     app.resetHooks();
     return app.evaluate('Dashboard({accounts:[testAccount],txs:[],loans:[],dark:false,onAddTx:null,onUpdAcc,onUpdTx:null,onNavigate:null,skippedOccurrences:[],onSkip:null,onRestore:null,onDeleteTx:null,investmentData:null})');
   };
-  const edit = findElement(render(), node => node.type === 'button' && node.props.children.includes('残高を編集'));
+  const edit = findElement(render(), node => node.type === 'button' && node.props['aria-label'] === 'テスト口座の残高を直す');
   assert.ok(edit);
   edit.props.onClick();
   const input = findElement(render(), node => node.type === 'input' && node.props['aria-label'] === 'テスト口座の現在残高');
@@ -300,7 +297,7 @@ test('同じ残高を保存しても残高基準日を変更しない', () => {
     app.resetHooks();
     return app.evaluate('Dashboard({accounts:[testAccount],txs:[],loans:[],dark:false,onUpdAcc,onUpdTx:null,onNavigate:null,skippedOccurrences:[],onSkip:null,onRestore:null,onDeleteTx:null,investmentData:null})');
   };
-  findElement(render(), node => node.type === 'button' && node.props.children.includes('残高を編集')).props.onClick();
+  findElement(render(), node => node.type === 'button' && node.props['aria-label'] === '銀行Aの残高を直す').props.onClick();
   findElement(render(), node => node.type === 'button' && node.props.children.includes('保存')).props.onClick();
   assert.equal(updated, undefined);
 });
@@ -342,7 +339,7 @@ test('直近予定から定期取引の金額確定を開始できる', () => {
   const tx = { id: 'card', label: 'クレカ引落', type: 'expense', amount: 50000, recurring: true, frequency: 'monthly', startDate: date, overrides: {} };
   app.context.testTx = tx;
   const render = () => { app.resetHooks(); return app.evaluate('UpcomingPayments({txs:[testTx],accounts:[],skippedKeys:new Set(),onUpdTx:()=>{}})'); };
-  const button = findElement(render(), node => node.type === 'button' && node.props.children.includes('金額確定'));
+  const button = findElement(render(), node => node.type === 'button' && node.props['aria-label'] === 'クレカ引落の金額を直す');
   assert.ok(button);
   button.props.onClick();
   const dialog = findNode(render(), 'OccurrenceDialog');
@@ -617,7 +614,7 @@ test('前回と同じ残高を入力し直すと、今日を基準日にして�
     app.resetHooks();
     return app.evaluate('Dashboard({accounts:[testAccount],txs:testTxs,loans:[],dark:false,onUpdAcc,onUpdTx:null,onNavigate:null,skippedOccurrences:[],onSkip:null,onRestore:null,onDeleteTx:null,investmentData:null})');
   };
-  findElement(render(), node => node.type === 'button' && node.props.children.includes('残高を編集')).props.onClick();
+  findElement(render(), node => node.type === 'button' && node.props['aria-label'] === '銀行Aの残高を直す').props.onClick();
   const input = findElement(render(), node => node.type === 'input' && node.props['aria-label'] === '銀行Aの現在残高');
   assert.equal(input.props.value, '70000');
   input.props.onChange({ target: { value: '100000' } });
