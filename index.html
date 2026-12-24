@@ -280,7 +280,7 @@ function expandRecBase(tx, startD, endD, skippedKeys){
     if(!isBefore(adj,startD)&&!isAfter(adj,endD)){
       const ds=fmt(adj);
       if(!skippedKeys||!skippedKeys.has(`${tx.id}_${ds}`)){
-        const raw=overrides[ds]!==undefined ? overrides[ds] : tx.amount;
+        const raw=overrides[ds]!==undefined ? overrides[ds] : tx.usageEstimates?.[ds]??tx.amount;
         const amt=tx.type==='income'?raw:tx.type==='transfer'?raw:-raw;
         evts.push({date:adj,amt});
       }
@@ -298,7 +298,7 @@ function expandRec(tx,startD,endD,skippedKeys){
     if(isBefore(date,startD)||isAfter(date,endD)||skippedKeys?.has(`${tx.id}_${original}`)||skippedKeys?.has(`${tx.id}_${target}`))return;
     const source=expandRecBase(tx,sod(parseISO(original)),sod(parseISO(original)),null)[0];
     if(!source)return;
-    const raw=tx.overrides?.[target]??Math.abs(source.amt);
+    const raw=tx.overrides?.[target]??tx.usageEstimates?.[target]??Math.abs(source.amt);
     events.push({date,amt:tx.type==='expense'?-raw:raw});
   });
   return events.filter(event=>!(tx.paidDates||[]).includes(fmt(event.date))&&!(tx.untilDate&&fmt(event.date)>tx.untilDate)).sort((a,b)=>a.date-b.date);
@@ -330,6 +330,10 @@ function moveScheduledTransaction(tx,fromDate,toDate,today=todayStr(),skippedKey
   if(tx.autoOverrides?.[fromDate]!==undefined){
     const {[fromDate]:amount,...rest}=tx.autoOverrides;
     next.autoOverrides={...rest,[toDate]:amount};
+  }
+  if(tx.usageEstimates?.[fromDate]!==undefined){
+    const {[fromDate]:amount,...rest}=tx.usageEstimates;
+    next.usageEstimates={...rest,[toDate]:amount};
   }
   return {transaction:next};
 }
@@ -794,7 +798,7 @@ const CATEGORY_RULES=[
   ['食費',/食費|スーパー|コンビニ|セブン.?イレブン|ファミリーマート|ファミマ|ローソン|ミニストップ|マイバスケ|まいばすけっと|イオンフード|食品|マクドナルド|スターバックス|ドトール|すき家|吉野家|松屋|ガスト|サイゼリヤ|バーミヤン|日高屋|ほっともっと|はま寿司|寿司|鮨|スシロー|ラーメン|タンメン|焼肉|ベロ.?チェ|タリーズ|コメダ|パン屋|塩パン|パン・|ベーカリー|ブーランジェリー|フル.?ツ|ジハンキ|自販機|[べベ]ンディング|吉池|レストラン|ランチ|外食|食材|ウーバー|uber\s*eats|出前館|弁当|カフェ|飲食|食料/i],
   ['教育',/学費|授業料|塾|教材|習い事|保育|幼稚園|学校|給食/],
   ['交際費',/交際|飲み会|プレゼント|お祝い|祝儀|香典|会費/],
-  ['娯楽',/娯楽|映画|ゲーム|旅行|ホテル|レジャー|ライブ|チケット|カラオケ/],
+  ['娯楽',/娯楽|映画|ゲーム|旅行|トラベル|宿泊|ホテル|レジャー|ライブ|チケット|カラオケ/],
   ['カード',/カード|card/i]
 ];
 function guessCategory(label){
@@ -953,7 +957,7 @@ function validateBackup(data){
   const date=(value,label,optional=false)=>{if(!(optional&&(value===undefined||value===null||value===''))&&!validTxDate(value))fail(`${label}の日付が不正です`);};
   const optionalText=(item,fields,label)=>fields.forEach(field=>{if(item[field]!==undefined&&typeof item[field]!=='string')fail(`${label}の${field}が不正です`);});
   const schedule=(item,label)=>{
-    for(const field of ['overrides','repaymentOverrides','autoOverrides'])if(item[field]!==undefined){
+    for(const field of ['overrides','repaymentOverrides','autoOverrides','usageEstimates'])if(item[field]!==undefined){
       if(!isDataObject(item[field]))fail(`${label}の確定額が不正です`);
       Object.entries(item[field]).forEach(([key,value])=>{date(key,label);amount(value,label,true);});
     }
@@ -1028,7 +1032,9 @@ function validateBackup(data){
       if(statement.bonus!==undefined&&(!Array.isArray(statement.bonus)||statement.bonus.some(item=>!isDataObject(item)||!Number.isSafeInteger(Number(item.amount)))))fail('カード明細のボーナス払いが不正です');
     });
     Object.values(cardStatements.stores||{}).forEach(value=>{if(![...EXPENSE_CATS,CARD_SKIP_CAT].includes(value))fail('カード明細のカテゴリが不正です');});
-    cardStatements={statements:cardStatements.statements,stores:cardStatements.stores||{}};
+    const {dismissed}=cardStatements;
+    if(dismissed!==undefined&&(!Array.isArray(dismissed)||dismissed.some(value=>typeof value!=='string')))fail('カード明細の形式が不正です');
+    cardStatements={statements:cardStatements.statements,stores:cardStatements.stores||{},...(dismissed?{dismissed}:{})};
   }
   return {accounts,transactions,loans,budgets,skipped,preferences:{...DEFAULT_PREFS,...preferences},...(cardStatements?{cardStatements}:{})};
 }
@@ -1137,6 +1143,14 @@ function cleanCardBills(data){
     return {id:String(bill.id),card:bill.card.trim(),payDate:bill.payDate,sentDate:bill.sentDate,receivedAt:bill.receivedAt,amount:bill.amount,provisional:!!bill.provisional};
   });
 }
+// カードの利用。利用を返さない古いスクリプトでは null。
+function cleanCardUsages(data){
+  if(data.usages===undefined)return null;
+  const ok=usage=>isDataObject(usage)&&typeof usage.card==='string'&&usage.card.trim()&&typeof usage.store==='string'&&validTxDate(usage.date)
+    &&Number.isSafeInteger(usage.amount)&&usage.amount>=0&&(usage.payMonth===''||/^\d{4}-(0[1-9]|1[0-2])$/.test(usage.payMonth));
+  if(!Array.isArray(data.usages)||!data.usages.every(ok))throw new Error('スクリプトの応答に正しくない利用があります');
+  return data.usages.map(usage=>({id:String(usage.id),card:usage.card.trim(),date:usage.date,store:usage.store.trim(),amount:usage.amount,payMonth:usage.payMonth,once:usage.once!==false}));
+}
 async function fetchCardBills({url,key}){
   if(!CARD_MAIL_URL.test(url||''))throw new Error('URLは https://script.google.com/macros/s/…/exec の形で入力してください');
   if(!key)throw new Error('合言葉を入力してください');
@@ -1151,7 +1165,7 @@ async function fetchCardBills({url,key}){
   if(data?.error==='unauthorized')throw new Error('合言葉が違います。スクリプトの実行ログに出た合言葉を入力してください');
   if(data?.error==='not_configured')throw new Error('スクリプトの準備が終わっていません。スクリプトで setup を実行してください');
   if(data?.error)throw new Error('スクリプトがメールを読めませんでした。スクリプトの実行ログを確認してください');
-  return cleanCardBills(data);
+  return {bills:cleanCardBills(data),usages:cleanCardUsages(data)};
 }
 // カードの引き落としとして選べる定期取引。
 function cardPaymentCandidates(txs){
@@ -1192,6 +1206,108 @@ function applyCardBills(txs,bills,map={},skippedKeys=new Set()){
   });
   const byDate=(a,b)=>a.date.localeCompare(b.date);
   return {txs:updates.size?txs.map(tx=>updates.get(tx.id)||tx):txs,applied:applied.sort(byDate),kept:kept.sort(byDate),unmapped:[...unmapped],unreadable};
+}
+// そのカードの請求を、定期取引の回ごとに1つ選ぶ。確定を仮確定より優先し、同じ種類なら新しいメールを使う。
+function cardBillsByDate(tx,card,bills){
+  const latest=new Map();
+  bills.filter(bill=>bill.card===card&&bill.amount!==null).forEach(bill=>{
+    const date=cardBillOccurrence(tx,bill),known=latest.get(date);
+    if(date&&(!known||(known.provisional!==bill.provisional?known.provisional:bill.receivedAt>known.receivedAt)))latest.set(date,bill);
+  });
+  return latest;
+}
+// カードごとに、まだ請求の届いていない利用へ支払月を付ける。楽天の速報と確定版は同じ利用なので1回だけ数える。
+function openCardUsages(card,bills,usages){
+  const mine=usages.filter(usage=>usage.card===card),final=mine.filter(usage=>usage.payMonth);
+  const days=(a,b)=>Math.abs(parseISO(a)-parseISO(b))/86400000,matched=new Set();
+  const quick=mine.filter(usage=>!usage.payMonth).sort((a,b)=>a.date.localeCompare(b.date)).filter(usage=>{
+    const pair=final.filter(item=>!matched.has(item.id)&&item.amount===usage.amount&&days(item.date,usage.date)<=10).sort((a,b)=>days(a.date,usage.date)-days(b.date,usage.date))[0];
+    if(pair)matched.add(pair.id);
+    return !pair;
+  });
+  const nextMonth=month=>fmt(addMonths(parseISO(`${month}-01`),1)).slice(0,7);
+  // 請求のうち、確定版で説明できない残り。ここに収まる速報は請求済みとみなす。
+  const rest=new Map(bills.map(bill=>[bill.month,bill.amount-final.filter(item=>item.once&&item.payMonth===bill.month).reduce((sum,item)=>sum+item.amount,0)]));
+  const open=final.filter(item=>item.once&&!rest.has(item.payMonth)).map(item=>({month:item.payMonth,amount:item.amount}));
+  quick.forEach(usage=>{
+    let month=nextMonth(usage.date.slice(0,7));
+    for(let step=0;rest.has(month);step++){
+      if(!final.length||usage.amount<=rest.get(month)||step===2){rest.set(month,rest.get(month)-usage.amount);return;}
+      month=nextMonth(month);
+    }
+    open.push({month,amount:usage.amount});
+  });
+  return open;
+}
+// 請求が届くまでの見込み。メールの利用は一部だけのことがあるので、予定額より大きいときだけ使う。
+function applyCardUsages(txs,bills,usages,map={},skippedKeys=new Set(),today=todayStr()){
+  const changed=[],totalRows=[];
+  const next=txs.map(tx=>{
+    const cards=Object.keys(map).filter(card=>map[card]===tx.id);
+    if(!cards.length&&!tx.usageEstimates||!cardPaymentCandidates([tx]).length)return tx;
+    const totals=new Map(),billed=new Set();
+    cards.forEach(card=>{
+      const known=[...cardBillsByDate(tx,card,bills)].map(([date,bill])=>({month:date.slice(0,7),amount:bill.amount}));
+      known.forEach(({month})=>billed.add(month));
+      openCardUsages(card,known,usages).forEach(({month,amount})=>{
+        const total=totals.get(month)||{amount:0,count:0};
+        totals.set(month,{amount:total.amount+amount,count:total.count+1});
+      });
+    });
+    const estimates=Object.fromEntries(Object.entries(tx.usageEstimates||{}).filter(([date])=>date<today)),plan={...tx,overrides:{},usageEstimates:{}};
+    [...totals].sort().forEach(([month,{amount,count}])=>{
+      const date=billed.has(month)?'':cardPaymentOccurrence(tx,month);
+      if(!date||date<today)return;
+      const event=expandRec(plan,parseISO(date),parseISO(date),skippedKeys)[0];
+      if(!event)return;
+      const used=amount>Math.abs(event.amt);
+      totalRows.push({txId:tx.id,date,amount,count,used});
+      if(!used)return;
+      estimates[date]=amount;
+      if(tx.usageEstimates?.[date]!==amount&&tx.overrides?.[date]===undefined)changed.push({txId:tx.id,label:tx.label,date,amount,count});
+    });
+    const before=tx.usageEstimates||{},dates=Object.keys(estimates);
+    if(dates.length===Object.keys(before).length&&dates.every(date=>before[date]===estimates[date]))return tx;
+    const {usageEstimates,...rest}=tx;
+    return dates.length?{...rest,usageEstimates:estimates}:rest;
+  });
+  return {txs:next.some((tx,index)=>tx!==txs[index])?next:txs,changed,totals:totalRows};
+}
+// 請求の届いた回に、店名の分かる利用（楽天の確定版）から内訳を作る。合計は差額の行で必ず請求額に合わせる。
+function applyCardItems(txs,bills,usages,map={},cardData=EMPTY_CARD_DATA,skippedKeys=new Set()){
+  const added=[],months=new Set();let statements=cardData.statements||[];
+  const cardsOf=txId=>Object.keys(map).filter(card=>map[card]===txId);
+  const put=(old,next)=>{statements=old?statements.map(item=>item===old?next:item):[...statements,next];};
+  cardPaymentCandidates(txs).forEach(tx=>{
+    const cards=cardsOf(tx.id),groups=new Map();
+    cards.forEach(card=>cardBillsByDate(tx,card,bills).forEach((bill,date)=>groups.set(date,[...(groups.get(date)||[]),bill])));
+    groups.forEach((group,date)=>{
+      const payMonth=date.slice(0,7),existing=statements.find(item=>sameCardStatement(item,{payMonth,txId:tx.id}));
+      months.add(payMonth);
+      if(existing&&!existing.auto||cardData.dismissed?.includes(`${tx.id}_${payMonth}`)||!expandRec(tx,parseISO(date),parseISO(date),skippedKeys).length)return;
+      // 古いメールは読む期間から外れるので、前に入れた行も残して足し合わせる。
+      const known=new Map((existing?.items||[]).filter(item=>item.id&&cards.includes(item.card)).map(item=>[item.id,item]));
+      usages.filter(usage=>usage.payMonth===payMonth&&usage.once&&usage.store&&cards.includes(usage.card))
+        .forEach(({id,card,date:used,store,amount})=>known.set(id,{id,card,date:used,store,amount}));
+      if(!known.size)return;
+      const items=[...known.values()].sort((a,b)=>a.date.localeCompare(b.date));
+      group.forEach(bill=>{
+        const rest=bill.amount-items.filter(item=>item.card===bill.card).reduce((sum,item)=>sum+item.amount,0);
+        if(rest)items.push({date,store:`${bill.card}（内訳なし）`,amount:rest});
+      });
+      const total=group.reduce((sum,bill)=>sum+bill.amount,0);
+      // クラウドに保存すると項目の順番が変わるので、値で比べる。
+      const text=list=>JSON.stringify(list.map(item=>[item.id,item.card,item.date,item.store,item.amount]));
+      if(existing&&existing.total===total&&text(existing.items)===text(items))return;
+      put(existing,{id:existing?.id||genId(),payMonth,txId:tx.id,total,cards:group.map(bill=>bill.card),importedAt:new Date().toISOString(),items,bonus:[],auto:true});
+      if(!existing)added.push({payMonth,label:tx.label,count:known.size});
+    });
+  });
+  // 反映先を変えたカードの内訳を、前の取引に残さない。
+  bills.forEach(bill=>{if(bill.payDate)months.add(bill.payDate.slice(0,7));});
+  const kept=statements.filter(item=>!(item.auto&&months.has(item.payMonth)&&!(item.cards||[]).some(card=>map[card]===item.txId)));
+  if(kept.length===statements.length&&statements===(cardData.statements||[]))return {cardData,added};
+  return {cardData:{...cardData,statements:[...kept].sort((a,b)=>a.payMonth.localeCompare(b.payMonth))},added};
 }
 // 対応先を変える前に、そのカードのメールから入れた額を元の取引から取り消す。手で直した額は残す。
 function clearAutoCardAmounts(txs,bills,card,txId){
@@ -1985,6 +2101,14 @@ function salaryAnnualRows(records,year){
   return rows.map(row=>({...row,...salaryYearTotals(row.items,year)}));
 }
 
+// その回の金額。確定額、カードの利用からの見込み、予定額の順に使う。
+function occurrenceAmount(tx,date){
+  return Number(tx.overrides?.[date]??tx.usageEstimates?.[date]??tx.amount);
+}
+// 次回の額がカードの利用からの見込みなら、日付の後ろに添える。
+function usageEstimateText(tx,date){
+  return tx.overrides?.[date]===undefined&&tx.usageEstimates?.[date]!==undefined?`（利用から ¥${tx.usageEstimates[date].toLocaleString()}）`:'';
+}
 function setOccurrenceAmount(tx,date,amount){
   const overrides={...(tx.overrides||{})};
   if(amount===null) delete overrides[date];
@@ -1999,8 +2123,8 @@ function editOccurrence(tx,date,{amount,toDate},skippedKeys=new Set(),today=toda
   let next=tx;
   if(amount!==undefined&&amount!==null){
     if(!Number.isSafeInteger(amount)||amount<=0)return {error:'1円以上の金額を入力してください'};
-    const current=tx.overrides?.[date]!==undefined?tx.overrides[date]:tx.amount;
-    if(amount!==Number(current))next=setOccurrenceAmount(next,date,amount===Number(tx.amount)?null:amount);
+    // 確定額を外すと見込みに戻る回では、予定額と同じ額でも確定額として残す。
+    if(amount!==occurrenceAmount(tx,date))next=setOccurrenceAmount(next,date,amount===occurrenceAmount({...tx,overrides:{}},date)?null:amount);
   }
   if(toDate&&toDate!==date){
     const moved=moveScheduledTransaction(next,date,toDate,today,skippedKeys);
@@ -2013,7 +2137,7 @@ function editOccurrence(tx,date,{amount,toDate},skippedKeys=new Set(),today=toda
 function OccurrenceDialog({tx,date,skippedKeys,onSave,onClose}){
   const confirmed=tx.overrides?.[date]!==undefined;
   const canMove=date>=todayStr();
-  const [amount,setAmount]=useState(String(confirmed?tx.overrides[date]:tx.amount));
+  const [amount,setAmount]=useState(String(occurrenceAmount(tx,date)));
   const [toDate,setToDate]=useState(date);
   const [error,setError]=useState('');
   useEffect(()=>{const onKey=e=>{if(e.key==='Escape')onClose();};document.addEventListener('keydown',onKey);return()=>document.removeEventListener('keydown',onKey);},[onClose]);
@@ -2027,7 +2151,7 @@ function OccurrenceDialog({tx,date,skippedKeys,onSave,onClose}){
     h('div',{role:'dialog','aria-modal':'true','aria-labelledby':'occurrence-title',className:'w-full max-w-sm rounded-2xl bg-white dark:bg-gray-900 p-5 shadow-2xl'},
       h('h3',{id:'occurrence-title',className:'text-lg font-semibold text-gray-900 dark:text-white'},'この回だけ変更'),
       h('p',{className:'mt-1 text-sm text-gray-600 dark:text-gray-300'},`${tx.label} ・ ${fmtDisp(date)}`),
-      h('p',{className:'mt-3 rounded-lg bg-gray-50 dark:bg-gray-800 px-3 py-2 text-xs text-gray-600 dark:text-gray-300'},`通常は ¥${Number(tx.amount).toLocaleString()}。ここでの変更はこの回だけで、ほかの月の予定は変わりません。`),
+      h('p',{className:'mt-3 rounded-lg bg-gray-50 dark:bg-gray-800 px-3 py-2 text-xs text-gray-600 dark:text-gray-300'},`通常は ¥${Number(tx.amount).toLocaleString()}${usageEstimateText(tx,date)}。ここでの変更はこの回だけで、ほかの月の予定は変わりません。`),
       h('form',{onSubmit:save,className:'mt-4 space-y-3'},
         h('div',null,
           h('label',{htmlFor:'occurrence-date',className:'block text-sm font-semibold text-gray-800 dark:text-gray-100'},'日付'),
@@ -2059,7 +2183,7 @@ function occurrencesInMonth(tx,month){
 
 function ConfirmAmountDialog({tx,date,onSave,onClose}){
   const confirmed=tx.overrides?.[date]!==undefined;
-  const [amount,setAmount]=useState(String(confirmed?tx.overrides[date]:tx.amount));
+  const [amount,setAmount]=useState(String(occurrenceAmount(tx,date)));
   const [error,setError]=useState('');
   useEffect(()=>{const onKey=e=>{if(e.key==='Escape')onClose();};document.addEventListener('keydown',onKey);return()=>document.removeEventListener('keydown',onKey);},[onClose]);
   function save(e){
@@ -2072,7 +2196,7 @@ function ConfirmAmountDialog({tx,date,onSave,onClose}){
     h('div',{role:'dialog','aria-modal':'true','aria-labelledby':'confirm-amount-title',className:'w-full max-w-sm rounded-2xl bg-white dark:bg-gray-900 p-5 shadow-2xl'},
       h('h3',{id:'confirm-amount-title',className:'text-lg font-semibold text-gray-900 dark:text-white'},confirmed?'確定額を修正':'この回の金額を確定'),
       h('p',{className:'mt-1 text-sm text-gray-600 dark:text-gray-300'},`${tx.label} ・ ${fmtDisp(date)}`),
-      h('p',{className:'mt-3 rounded-lg bg-gray-50 dark:bg-gray-800 px-3 py-2 text-sm text-gray-600 dark:text-gray-300'},`通常の予定額 ¥${Number(tx.amount).toLocaleString()}`),
+      h('p',{className:'mt-3 rounded-lg bg-gray-50 dark:bg-gray-800 px-3 py-2 text-sm text-gray-600 dark:text-gray-300'},`通常の予定額 ¥${Number(tx.amount).toLocaleString()}${usageEstimateText(tx,date)}`),
       h('form',{onSubmit:save},
         h('label',{className:'mt-4 block text-sm font-semibold text-gray-800 dark:text-gray-100',htmlFor:'confirmed-amount'},'今回の確定額'),
         h('div',{className:'mt-1 flex items-center gap-2'},
@@ -2697,7 +2821,7 @@ h('div',{className:'flex justify-end pb-1'},
             h('div',{className:'flex items-start justify-between gap-2 flex-wrap'},
               h('div',{className:'min-w-0'},h('p',{className:'font-semibold text-gray-800 dark:text-gray-100 truncate'},tx.label),h('p',{className:'text-xs text-gray-400 mt-1'},`${accountLabel}・${tx.recurring?(FREQS[tx.frequency]||'定期'):'単発'}・${fmtDisp(tx.startDate)}`)),
               h('p',{className:`font-bold whitespace-nowrap ${tx.type==='income'?'text-emerald-600':tx.type==='transfer'?'text-purple-600':'text-rose-500'}`},`${tx.type==='income'?'+':tx.type==='transfer'?'':'-'}¥${tx.amount.toLocaleString()}`),
-              tx.recurring&&h('p',{className:'text-[11px] text-indigo-500 dark:text-indigo-400 whitespace-nowrap'},nextDate?'次回 '+fmtDisp(nextDate):'終了済み')
+              tx.recurring&&h('p',{className:'text-[11px] text-indigo-500 dark:text-indigo-400 whitespace-nowrap'},nextDate?`次回 ${fmtDisp(nextDate)}${usageEstimateText(tx,nextDate)}`:'終了済み')
             ),
             h('div',{className:'flex flex-wrap items-center justify-between gap-2 mt-3'},
               h('span',{className:'text-xs px-2 py-0.5 bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-300 rounded-full'},tx.type==='income'?'収入':tx.type==='transfer'?'振替':tx.category||'支出'),
@@ -2747,7 +2871,7 @@ h('div',{className:'flex justify-end pb-1'},
                   (tx.adjustBizDay==='prev'||tx.adjustBizDay===true)&&h('span',{className:'ml-1 text-xs text-indigo-500 dark:text-indigo-400 font-medium'},'(前営)'),
                   tx.adjustBizDay==='next'&&h('span',{className:'ml-1 text-xs text-violet-500 dark:text-violet-400 font-medium'},'(翌営)')
                 ),
-                h('td',{className:'px-4 py-3 text-gray-500 dark:text-gray-400 text-xs'},tx.recurring?h('div',null,h('p',{className:nextDate?'text-gray-700 dark:text-gray-200':'text-gray-400'},nextDate?fmtDisp(nextDate):'終了済み'),h('p',{className:'text-[11px] text-gray-400 mt-0.5'},tx.endDate?'〜 '+fmtDisp(tx.endDate):'終了日なし')):fmtDisp(tx.startDate)),
+                h('td',{className:'px-4 py-3 text-gray-500 dark:text-gray-400 text-xs'},tx.recurring?h('div',null,h('p',{className:nextDate?'text-gray-700 dark:text-gray-200':'text-gray-400'},nextDate?`${fmtDisp(nextDate)}${usageEstimateText(tx,nextDate)}`:'終了済み'),h('p',{className:'text-[11px] text-gray-400 mt-0.5'},tx.endDate?'〜 '+fmtDisp(tx.endDate):'終了日なし')):fmtDisp(tx.startDate)),
                 h('td',{className:'px-4 py-3'},
                   h('div',{className:'flex gap-3 justify-end'},
                     nextDate&&h('button',{onClick:()=>setAmountTarget({txId:tx.id,date:nextDate}),className:'rounded-lg border border-amber-200 dark:border-amber-800 px-3 py-1.5 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-900/30 text-xs font-semibold whitespace-nowrap'},tx.overrides?.[nextDate]!==undefined?'確定額を修正':'次回を確定'),
@@ -4178,7 +4302,8 @@ function UpcomingPayments({txs,accounts,skippedKeys,onSkip,onDeleteTx,onUpdTx}){
 
 // ─── Analysis / budgets ──────────────────────────────
 // VPASS の明細を店ごとにまとめ、カテゴリを確認・修正して保存する。直したカテゴリは店ごとに覚える。
-function CardImportDialog({parsed,fileName,txs,cardData,onSave,onClose}){
+// editing は保存済みの明細。支払月や金額は変えず、分類だけを直す。
+function CardImportDialog({parsed,fileName,editing,txs,cardData,onSave,onClose}){
   const candidates=txs.filter(tx=>tx.recurring&&tx.type==='expense'&&!tx.loanPlan&&!tx.loanPayment);
   const [payMonth,setPayMonth]=useState(()=>vpassPayMonth(fileName,parsed.items));
   const [txId,setTxId]=useState(()=>guessCardPaymentTx(txs)?.id||'');
@@ -4204,6 +4329,7 @@ function CardImportDialog({parsed,fileName,txs,cardData,onSave,onClose}){
   const existing=(cardData.statements||[]).find(statement=>sameCardStatement(statement,{payMonth,txId}));
   const validMonth=/^\d{4}-(0[1-9]|1[0-2])$/.test(payMonth);
   function save(){
+    if(editing){onSave({statement:editing,stores,confirm:null});return;}
     if(!validMonth)return;
     onSave({
       statement:{id:existing?.id||genId(),payMonth,txId,total:parsed.total,cards:parsed.cards,importedAt:new Date().toISOString(),
@@ -4216,25 +4342,25 @@ function CardImportDialog({parsed,fileName,txs,cardData,onSave,onClose}){
   return h('div',{className:'fixed inset-0 z-[310] bg-black/60 flex items-end sm:items-center justify-center sm:px-4',onClick:e=>{if(e.target===e.currentTarget)onClose();}},
     h('div',{role:'dialog','aria-modal':'true','aria-labelledby':'card-import-title',className:'flex max-h-[92vh] w-full max-w-2xl flex-col rounded-t-2xl sm:rounded-2xl bg-white dark:bg-gray-900 shadow-2xl'},
       h('div',{className:'border-b border-gray-100 dark:border-gray-800 px-5 pt-5 pb-3'},
-        h('h3',{id:'card-import-title',className:'text-lg font-semibold text-gray-900 dark:text-white'},'カード明細を取り込む'),
+        h('h3',{id:'card-import-title',className:'text-lg font-semibold text-gray-900 dark:text-white'},editing?`${editing.payMonth.replace('-','年')}月払いの分類を直す`:'カード明細を取り込む'),
         h('p',{className:'mt-1 text-xs text-gray-600 dark:text-gray-300'},`${parsed.cards.join('・')||'カード'}　明細 ${parsed.items.length}件・請求額 ${yen(parsed.total)}`),
         parsed.sum!==parsed.total&&h('p',{className:'mt-1 text-xs text-amber-700 dark:text-amber-300'},`明細の合計 ${yen(parsed.sum)} がCSVの請求額と一致しません。明細は取り込みますが、引き落とし額の確定は確認してから選んでください`)
       ),
       h('div',{className:'flex-1 overflow-y-auto px-5 py-3 space-y-4'},
-        h('div',{className:'grid grid-cols-1 sm:grid-cols-2 gap-3'},
+        !editing&&h('div',{className:'grid grid-cols-1 sm:grid-cols-2 gap-3'},
           h('label',{className:'text-xs font-semibold text-gray-700 dark:text-gray-200'},'支払月',
             h('input',{type:'month',value:payMonth,onChange:e=>setPayMonth(e.target.value),className:'mt-1 block w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-gray-100'})),
           h('label',{className:'text-xs font-semibold text-gray-700 dark:text-gray-200'},'このカードの引き落とし（定期取引）',
             h('select',{value:txId,onChange:e=>setTxId(e.target.value),className:'mt-1 block w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-gray-100'},
               h('option',{value:''},'登録していない'),candidates.map(item=>h('option',{key:item.id,value:item.id},`${item.label}（¥${Number(item.amount).toLocaleString()}）`))))
         ),
-        h('p',{className:'text-[11px] text-gray-500 dark:text-gray-400'},tx?`分析では、${payMonth.replace('-','年')}月の「${tx.label}」の引き落としの代わりに、この明細をカテゴリ別に数えます。`:'引き落としの定期取引を選ぶと、分析で引き落としと明細を二重に数えません。'),
-        tx&&occurrence&&h('label',{className:'flex items-start gap-2 text-sm text-gray-700 dark:text-gray-200'},h('input',{type:'checkbox',className:'mt-1',checked:confirmAmount,onChange:e=>setConfirmAmount(e.target.checked)}),
+        !editing&&h('p',{className:'text-[11px] text-gray-500 dark:text-gray-400'},tx?`分析では、${payMonth.replace('-','年')}月の「${tx.label}」の引き落としの代わりに、この明細をカテゴリ別に数えます。`:'引き落としの定期取引を選ぶと、分析で引き落としと明細を二重に数えません。'),
+        !editing&&tx&&occurrence&&h('label',{className:'flex items-start gap-2 text-sm text-gray-700 dark:text-gray-200'},h('input',{type:'checkbox',className:'mt-1',checked:confirmAmount,onChange:e=>setConfirmAmount(e.target.checked)}),
           `${fmtDisp(occurrence)} の引き落とし額を ${yen(parsed.total)} に確定する（残高表に反映）`),
-        tx&&!occurrence&&validMonth&&h('p',{className:'text-xs text-amber-700 dark:text-amber-300'},'この支払月に引き落としの予定がありません'),
+        !editing&&tx&&!occurrence&&validMonth&&h('p',{className:'text-xs text-amber-700 dark:text-amber-300'},'この支払月に引き落としの予定がありません'),
         parsed.bonus.length>0&&h('p',{className:'rounded-lg bg-amber-50 dark:bg-amber-950/30 px-3 py-2 text-xs text-amber-800 dark:text-amber-300'},
           `ボーナス払いなど今回の請求に入らない分: ${parsed.bonus.map(item=>`${item.store} ${yen(item.amount)}${item.payDate?`（${fmtDisp(item.payDate)}払い）`:''}`).join('、')}。その月の引き落としに入るので、予定の金額を確認してください。`),
-        existing&&h('p',{className:'text-xs text-amber-700 dark:text-amber-300'},`${payMonth} の明細は取り込み済みです。保存すると置き換えます`),
+        !editing&&existing&&h('p',{className:'text-xs text-amber-700 dark:text-amber-300'},`${payMonth} の明細は取り込み済みです。保存すると置き換えます`),
         h('div',null,
           h('p',{className:'text-xs font-semibold text-gray-700 dark:text-gray-200'},'カテゴリ別'),
           h('div',{className:'mt-1 flex flex-wrap gap-1.5'},Object.entries(byCategory).sort((a,b)=>b[1]-a[1]).map(([cat,amount])=>h('span',{key:cat,className:`rounded-full px-2 py-0.5 text-xs tabular-nums ${cat===CARD_SKIP_CAT?'bg-gray-100 dark:bg-gray-800 text-gray-400':'bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300'}`},`${cat} ${yen(amount)}`)))
@@ -4253,7 +4379,7 @@ function CardImportDialog({parsed,fileName,txs,cardData,onSave,onClose}){
       ),
       h('div',{className:'flex justify-end gap-2 border-t border-gray-100 dark:border-gray-800 px-5 py-3'},
         h('button',{type:'button',onClick:onClose,className:'rounded-xl px-4 py-2 text-sm font-medium text-gray-600 dark:text-gray-300'},'キャンセル'),
-        h('button',{type:'button',onClick:save,disabled:!validMonth,className:'rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40'},'取り込む')
+        h('button',{type:'button',onClick:save,disabled:!editing&&!validMonth,className:'rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40'},editing?'保存':'取り込む')
       )
     )
   );
@@ -4282,15 +4408,21 @@ function AnalysisView({txs,budgets,onBudgetChange,skippedOccurrences,cardData=EM
     }).catch(()=>setCardError('ファイルを読み込めませんでした'));
   }
   function saveCardImport({statement,stores,confirm}){
-    onCardDataChange({stores:{...(cardData.stores||{}),...stores},statements:[...(cardData.statements||[]).filter(item=>!sameCardStatement(item,statement)),statement].sort((a,b)=>a.payMonth.localeCompare(b.payMonth))});
+    onCardDataChange({...cardData,stores:{...(cardData.stores||{}),...stores},statements:[...(cardData.statements||[]).filter(item=>!sameCardStatement(item,statement)),statement].sort((a,b)=>a.payMonth.localeCompare(b.payMonth))});
     if(confirm&&onConfirmCardAmount)onConfirmCardAmount(confirm);
     setCardImport(null);
     const t=todayD(),[year,month]=statement.payMonth.split('-').map(Number);
     setMonthOffset((year-t.getFullYear())*12+month-1-t.getMonth());
   }
+  function editStatement(statement){
+    const items=statement.items||[],sum=items.reduce((total,item)=>total+Number(item.amount),0);
+    setCardImport({editing:statement,fileName:'',parsed:{items,bonus:[],cards:statement.cards||[],total:Number(statement.total??sum),sum:Number(statement.total??sum)}});
+  }
   function removeStatement(statement){
     if(!window.confirm(`${statement.payMonth.replace('-','年')}月払いのカード明細を削除しますか？（残高表の確定額はそのままです）`))return;
-    onCardDataChange({...cardData,statements:(cardData.statements||[]).filter(item=>item.id!==statement.id)});
+    // メールから作った明細は、控えておかないと次の起動で作り直される。
+    const dismissed=statement.auto?{dismissed:[...(cardData.dismissed||[]),`${statement.txId}_${statement.payMonth}`]}:{};
+    onCardDataChange({...cardData,...dismissed,statements:(cardData.statements||[]).filter(item=>item.id!==statement.id)});
   }
   const [draft,setDraft]=useState(budgets||{});
   useEffect(()=>setDraft(budgets||{}),[budgets]);
@@ -4363,7 +4495,7 @@ function AnalysisView({txs,budgets,onBudgetChange,skippedOccurrences,cardData=EM
       h('div',{className:'flex flex-wrap items-start justify-between gap-3'},
         h('div',null,
           h('h3',{id:'card-statement-title',className:'font-semibold text-gray-800 dark:text-gray-100'},'カード明細の取り込み'),
-          h('p',{className:'text-xs text-gray-400 mt-0.5'},'VPASSの「ご利用明細」からダウンロードしたCSVを読み、お店ごとにカテゴリへ振り分けます')
+          h('p',{className:'text-xs text-gray-400 mt-0.5'},'VPASSの「ご利用明細」からダウンロードしたCSVを読み、お店ごとにカテゴリへ振り分けます。楽天カードは、設定の自動反映でメールから入ります')
         ),
         h('label',{className:'cursor-pointer rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white'},'CSVを選ぶ',
           h('input',{type:'file',accept:'.csv,text/csv',className:'sr-only',onChange:e=>{readCardCsv(e.target.files?.[0]);e.target.value='';}}))
@@ -4373,8 +4505,9 @@ function AnalysisView({txs,budgets,onBudgetChange,skippedOccurrences,cardData=EM
         const tx=txs.find(item=>item.id===statement.txId);
         return h('li',{key:statement.id,className:'flex flex-wrap items-center justify-between gap-2 py-2 text-sm'},
           h('button',{type:'button',onClick:()=>{const t=todayD(),[year,month]=statement.payMonth.split('-').map(Number);setMonthOffset((year-t.getFullYear())*12+month-1-t.getMonth());},className:'text-left text-gray-700 dark:text-gray-200 hover:underline'},
-            `${statement.payMonth.replace('-','年')}月払い`,h('span',{className:'ml-2 text-xs text-gray-400'},`${(statement.items||[]).length}件${tx?`・${tx.label}`:''}`)),
+            `${statement.payMonth.replace('-','年')}月払い`,h('span',{className:'ml-2 text-xs text-gray-400'},`${(statement.items||[]).length}件${tx?`・${tx.label}`:''}${statement.auto?'・メールから':''}`)),
           h('span',{className:'flex items-center gap-3'},h('span',{className:'font-semibold tabular-nums text-gray-800 dark:text-gray-100'},`¥${Number(statement.total||0).toLocaleString()}`),
+            h('button',{type:'button',onClick:()=>editStatement(statement),className:'text-xs text-indigo-600 dark:text-indigo-300 hover:underline'},'分類を直す'),
             h('button',{type:'button',onClick:()=>removeStatement(statement),className:'text-xs text-red-500 hover:underline'},'削除'))
         );
       }))
@@ -4390,14 +4523,15 @@ function CardMailSettings({config,status,txs,onConnect,onMapChange,onDisconnect}
   const candidates=cardPaymentCandidates(txs);
   const latest=new Map();
   (status.bills||[]).forEach(bill=>{const known=latest.get(bill.card);if(!known||bill.receivedAt>known.receivedAt)latest.set(bill.card,bill);});
-  const kept=(status.result?.kept||[]);
+  const kept=(status.result?.kept||[]),totals=status.result?.totals||[];
+  const usageText=row=>`${fmtDisp(row.date)} 引落分の利用はこれまで ¥${row.amount.toLocaleString()}（${row.count}件）。${row.used?'この額を見込みにしています':'予定額より少ないので、予定額のままです'}`;
   const describe=bill=>{
     if(bill.amount===null)return `${fmtDisp(bill.sentDate)} のメールに金額がありません。三井住友カードは、Vpassで「お支払い合計額」のメール表示をオンにしてください`;
     return `${bill.payDate?`${fmtDisp(bill.payDate)} 引落`:`${fmtDisp(bill.sentDate)} 受信`} ¥${bill.amount.toLocaleString()}${bill.provisional?'（仮確定）':''}`;
   };
   return h('section',{className:cardCls+' p-4','aria-labelledby':'card-mail-title'},
     h('h3',{id:'card-mail-title',className:'text-sm font-semibold text-gray-800 dark:text-gray-100 mb-1'},'カードの引き落とし額（メールから自動反映）'),
-    h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mb-3'},'アプリを開いたときに、カード会社のお知らせメールの金額を定期取引へ入れます。手で確定した金額は変えません。',
+    h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mb-3'},'アプリを開いたときに、カード会社のお知らせメールの金額を定期取引へ入れます。請求が届く前は、利用のメールから見込みを出します。手で確定した金額は変えません。',
       h('a',{href:'https://github.com/Hide921/cashflow-app/blob/main/docs/card-mail-setup.md',target:'_blank',rel:'noreferrer',className:'ml-1 font-semibold text-indigo-700 dark:text-indigo-300 underline'},'準備の手順')),
     h('form',{className:'space-y-3',onSubmit:e=>{e.preventDefault();if(!loading)onConnect({url:url.trim(),key:key.trim()});}},
       h('div',null,h('label',{htmlFor:'card-mail-url',className:'text-xs text-gray-500 dark:text-gray-400'},'スクリプトのURL'),
@@ -4406,7 +4540,7 @@ function CardMailSettings({config,status,txs,onConnect,onMapChange,onDisconnect}
         h('input',{id:'card-mail-key',type:'password',value:key,onChange:e=>setKey(e.target.value),autoComplete:'off',className:inputCls})),
       h('div',{className:'flex flex-wrap items-center gap-3'},
         h('button',{type:'submit',disabled:loading,className:'rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white disabled:opacity-60'},loading?'メールを確認しています…':connected?'今すぐ確認':'接続して確認'),
-        connected&&h('button',{type:'button',onClick:()=>{if(window.confirm('自動反映をやめますか？反映済みの金額はそのまま残ります。')){onDisconnect();setUrl('');setKey('');}},className:'text-xs font-semibold text-rose-600 dark:text-rose-400'},'自動反映をやめる'))
+        connected&&h('button',{type:'button',onClick:()=>{if(window.confirm('自動反映をやめますか？反映済みの確定額と内訳は残り、利用からの見込みは消えます。')){onDisconnect();setUrl('');setKey('');}},className:'text-xs font-semibold text-rose-600 dark:text-rose-400'},'自動反映をやめる'))
     ),
     status.error&&h('p',{role:'alert',className:'mt-3 text-xs text-rose-700 dark:text-rose-300'},status.error),
     connected&&status.bills&&h('div',{className:'mt-4 border-t border-gray-100 dark:border-gray-700 pt-3'},
@@ -4420,8 +4554,10 @@ function CardMailSettings({config,status,txs,onConnect,onMapChange,onDisconnect}
           h('select',{id:`card-mail-map-${index}`,value,disabled:loading,className:selectCls,onChange:e=>onMapChange(bill.card,e.target.value==='__unset'?null:e.target.value==='__ignore'?'':e.target.value)},
             h('option',{value:'__unset'},'反映先を選ぶ'),
             candidates.map(tx=>h('option',{key:tx.id,value:tx.id},`${tx.label}（${parseISO(tx.startDate).getDate()}日ごろ・概算 ¥${Number(tx.amount).toLocaleString()}）`)),
-            h('option',{value:'__ignore'},'反映しない')));
+            h('option',{value:'__ignore'},'反映しない')),
+          totals.filter(row=>row.txId===target).map(row=>h('p',{key:row.date,className:'mt-1 text-xs text-gray-500 dark:text-gray-400'},usageText(row))));
       })),
+      !status.usages&&h('p',{className:'mt-3 text-xs text-amber-700 dark:text-amber-300'},'Googleのスクリプトを新しい内容に更新すると、カードの利用から次の引き落としの見込みと、楽天カードの内訳も入ります'),
       kept.length>0&&h('p',{className:'mt-3 text-xs text-gray-500 dark:text-gray-400'},`手で決めた金額を優先しました（メールの金額: ${kept.map(cardBillText).join('、')}）`)
     )
   );
@@ -5422,9 +5558,9 @@ function App({userEmail}={}){
   const [localSaveFailed,setLocalSaveFailed]=useState(false);
   const [toasts,setToasts]=useState([]);
   const [cardData,setCardData]=useState(EMPTY_CARD_DATA);
-  const [cardMailStatus,setCardMailStatus]=useState({state:'idle',bills:null,result:null,error:''});
+  const [cardMailStatus,setCardMailStatus]=useState({state:'idle',bills:null,usages:null,result:null,error:''});
   // メールの取得には数秒かかるため、反映するときは最新の設定と予定を見る。
-  const latestRef=useRef({});latestRef.current={preferences,skippedOccurrences};
+  const latestRef=useRef({});latestRef.current={preferences,skippedOccurrences,cardData};
   const saveQueues=useRef({});
   const saveQueuesBusy=useRef({});
   const volatilePending=useRef({});
@@ -5700,23 +5836,32 @@ function App({userEmail}={}){
     }
     if(messages.length)addToast(messages.join(' ／ '));
   },[loading]);
-  function reflectCardBills(bills,map,base=txsRef.current){
-    const result=applyCardBills(base,bills,map,new Set(latestRef.current.skippedOccurrences));
+  function reflectCardBills(bills,usages,map,base=txsRef.current){
+    const skipped=new Set(latestRef.current.skippedOccurrences),result=applyCardBills(base,bills,map,skipped),messages=[];
+    if(result.applied.length)messages.push(`カードの引き落とし額を反映: ${result.applied.map(cardBillText).join('、')}`);
+    if(usages){
+      const estimated=applyCardUsages(result.txs,bills,usages,map,skipped);
+      result.txs=estimated.txs;result.totals=estimated.totals;
+      if(estimated.changed.length)messages.push(`カードの利用から見込みを更新: ${estimated.changed.map(row=>`${row.label} ${row.date.slice(5).replace('-','/')} ¥${row.amount.toLocaleString()}`).join('、')}`);
+      const current=latestRef.current.cardData,{cardData:next,added}=applyCardItems(result.txs,bills,usages,map,current,skipped);
+      if(next!==current){latestRef.current.cardData=next;setCardData(next);persist('cardStatements',next);}
+      if(added.length)messages.push(`カードの内訳を追加: ${added.map(row=>`${row.label} ${Number(row.payMonth.slice(5))}月払い ${row.count}件`).join('、')}`);
+    }
     if(result.txs!==txsRef.current)updTxs(result.txs);
-    setCardMailStatus({state:'done',bills,result,error:''});
-    if(result.applied.length)addToast(`カードの引き落とし額を反映: ${result.applied.map(cardBillText).join('、')}`);
+    setCardMailStatus({state:'done',bills,usages,result,error:''});
+    if(messages.length)addToast(messages.join(' ／ '));
     return result;
   }
   async function syncCardMail({url,key}){
     setCardMailStatus(current=>({...current,state:'loading',error:''}));
-    let bills;
-    try{bills=await fetchCardBills({url,key});}
+    let bills,usages;
+    try{({bills,usages}=await fetchCardBills({url,key}));}
     catch(error){setCardMailStatus(current=>({...current,state:'error',error:error.message}));return error.message;}
     // 待っている間に他の端末が保存していたら、古い内容で上書きせず再読み込みを促す。
     try{
       await Promise.all(Object.values(saveQueues.current));
       const stamps=await loadRemoteStamps();
-      if(remoteStamps.transactions!==undefined&&stamps.transactions!==remoteStamps.transactions){
+      if(['transactions','cardStatements'].some(key=>remoteStamps[key]!==undefined&&stamps[key]!==remoteStamps[key])){
         setCardMailStatus(current=>({...current,state:'error',error:'他の端末でデータが更新されています。再読み込みしてから確認してください'}));
         checkRemoteChanges();
         return '';
@@ -5724,22 +5869,24 @@ function App({userEmail}={}){
     }catch{}
     const saved=latestRef.current.preferences.cardMail,map=saved?.map||{};
     if(saved?.url!==url||saved?.key!==key)updPreferences({...latestRef.current.preferences,cardMail:{url,key,map}});
-    const {unmapped}=reflectCardBills(bills,map);
+    const {unmapped}=reflectCardBills(bills,usages,map);
     if(unmapped.length)addToast(`${unmapped.length}枚のカードの反映先が未設定です。設定の「カードの引き落とし額」で選んでください`);
     return '';
   }
   function updCardMailMap(card,txId){
-    const prefs=latestRef.current.preferences,config=prefs.cardMail,bills=cardMailStatus.bills;
+    const prefs=latestRef.current.preferences,config=prefs.cardMail,{bills,usages}=cardMailStatus;
     if(!config||!bills)return;
     const previous=config.map[card],map={...config.map};
     if(txId===null)delete map[card];else map[card]=txId;
     updPreferences({...prefs,cardMail:{...config,map}});
-    reflectCardBills(bills,map,previous?clearAutoCardAmounts(txsRef.current,bills,card,previous):txsRef.current);
+    reflectCardBills(bills,usages,map,previous?clearAutoCardAmounts(txsRef.current,bills,card,previous):txsRef.current);
   }
   function disconnectCardMail(){
     const {cardMail,...rest}=latestRef.current.preferences;
     updPreferences(rest);
-    setCardMailStatus({state:'idle',bills:null,result:null,error:''});
+    setCardMailStatus({state:'idle',bills:null,usages:null,result:null,error:''});
+    // 見込みは更新されなくなるので消す。確定額と内訳は残す。
+    if(txsRef.current.some(tx=>tx.usageEstimates))updTxs(current=>current.map(({usageEstimates,...tx})=>tx));
     addToast('カードの引き落とし額の自動反映をやめました');
   }
   const cardMailRanRef=useRef(false);

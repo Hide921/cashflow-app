@@ -24,7 +24,7 @@ JSON復元では形式・日付・金額・IDの重複を検証し、現在の�
 
 ## カードの引き落とし額の自動反映
 
-カード会社のお知らせメールの金額を、Google Apps Script（`gas/card-bills/`）が読み取り専用で取り出し、アプリが起動時に定期取引の確定額へ入れます。準備の手順は [docs/card-mail-setup.md](docs/card-mail-setup.md) にあります。画面の確認は `node scripts/card-mail-smoke.mjs` で行います（必要なものは上の画面確認と同じです。Reactが別の場所にある場合は `REACT_MODULES` を指定します）。
+カード会社のお知らせメールの金額を、Google Apps Script（`gas/card-bills/`）が読み取り専用で取り出し、アプリが起動時に定期取引の確定額へ入れます。楽天カードと PayPay カードは、利用のメールから次の引き落としの見込みも出します（楽天カードはお店ごとの内訳も）。準備の手順は [docs/card-mail-setup.md](docs/card-mail-setup.md) にあります。画面の確認は `node scripts/card-mail-smoke.mjs` で行います（必要なものは上の画面確認と同じです。Reactが別の場所にある場合は `REACT_MODULES` を指定します）。
 
 ## 給与の支給日
 

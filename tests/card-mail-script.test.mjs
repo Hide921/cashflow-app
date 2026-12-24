@@ -105,3 +105,47 @@ test('権限はGmailの読み取りだけで、合言葉をソースに書いて
   const loaded=load([],{});loaded.call('setup');
   assert.ok(loaded.props.KEY.length>=8);
 });
+
+const usage=item=>load().call('parseUsageMail',item);
+const QUICK='━━━━\n【速報版】カード利用お知らせメール\n━━━━\n\n楽天カード（Visa）をご利用いただき誠にありがとうございます。\n＜速報情報＞\n\n■利用日: 2026/12/20\n■利用者: 本人\n■利用金額: 10,000 円\n\n■利用日: 2026/12/21\n■利用者: 本人\n■利用金額: 2,345 円\n\n━━━━\n実際の利用とは異なる金額でメールが届いた場合';
+const FIXED='カード利用お知らせメール\n\n楽天カード（Visa）をご利用いただき誠にありがとうございます。\n\n<カードご利用情報>\n\n《ショッピングご利用分》\n■利用日: 2026/12/11\n■利用先: 架空ストア　渋谷店\n■利用者: 本人\n■支払方法: 1回\n■利用金額: 6,000 円\n■支払月: 2027/01\n\n■利用日: 2026/12/12\n■利用先: 架空家電\n■利用者: 本人\n■支払方法: 3回\n■利用金額: 30,000 円\n■支払月: 2027/02\n\n■ご利用明細のご確認\nhttps://example.com/\n■お支払金額を調整したい方へ\n0円';
+const FLASH=(store,amount)=>`PayPayカード（Mastercard）利用速報\n\n${store}\n2026年12月22日 9:01\n${amount}円\n\nPayPayで取引履歴とポイントを確認\n利用速報をPayPayアプリのプッシュ通知で受け取ろう`;
+
+test('楽天カードの速報は、1通に載った利用を全部読む',()=>{
+  assert.deepEqual(usage({from:RAKUTEN,subject:'【速報版】カード利用のお知らせ(本人ご利用分)',text:QUICK}),[
+    {card:'楽天カード(Visa)',date:'2026-12-20',store:'',amount:10000,payMonth:'',once:true},
+    {card:'楽天カード(Visa)',date:'2026-12-21',store:'',amount:2345,payMonth:'',once:true}
+  ]);
+});
+
+test('楽天カードの確定版は、店名・支払月・1回払いかどうかも読む',()=>{
+  assert.deepEqual(usage({from:RAKUTEN,subject:'カード利用のお知らせ(本人ご利用分)',text:FIXED}),[
+    {card:'楽天カード(Visa)',date:'2026-12-11',store:'架空ストア 渋谷店',amount:6000,payMonth:'2027-01',once:true},
+    {card:'楽天カード(Visa)',date:'2026-12-12',store:'架空家電',amount:30000,payMonth:'2027-02',once:false}
+  ]);
+});
+
+test('PayPayカードの利用速報を読み、キャッシングは数えない',()=>{
+  const subject='PayPayカード（Mastercard）利用速報';
+  assert.deepEqual(usage({from:PAYPAY,subject,text:FLASH('Mastercard国内加盟店','3,456')}),[{card:'PayPayカード(Mastercard)',date:'2026-12-22',store:'',amount:3456,payMonth:'',once:true}]);
+  assert.deepEqual(usage({from:PAYPAY,subject,text:FLASH('キャッシング利用','50,000')}),[]);
+});
+
+test('利用メールも、件名か送信元が違えば無視する',()=>{
+  assert.deepEqual(usage({from:'"info@mail.rakuten-card.co.jp" <x@example.com>',subject:'カード利用のお知らせ',text:FIXED}),[]);
+  assert.deepEqual(usage({from:RAKUTEN,subject:'【楽天ポイント進呈のお知らせ】カード利用による12月獲得ポイント',text:FIXED}),[]);
+  assert.deepEqual(usage({from:PAYPAY,subject:'本人認証をして取引を完了してください',text:FLASH('Mastercard国内加盟店','1')}),[]);
+});
+
+test('利用は直近70日から集め、請求と分けて返す',()=>{
+  const loaded=load([
+    mail('u1',RAKUTEN,'カード利用のお知らせ(本人ご利用分)',[['text/plain',FIXED,true]]),
+    mail('b1',VIEW,'次回お引落日は10月5日です',[['text/html',viewHtml,false]])
+  ]);
+  const data=post(loaded,'{"key":"secret"}');
+  assert.equal(data.version,1);
+  assert.deepEqual(data.bills.map(item=>item.id),['b1:0']);
+  assert.deepEqual(data.usages.map(item=>item.id),['u1:0','u1:1']);
+  assert.deepEqual(Object.keys(data.usages[0]).sort(),['amount','card','date','id','once','payMonth','store']);
+  assert.ok(loaded.queries.some(query=>query.includes('newer_than:70d')&&query.includes('利用速報')));
+});

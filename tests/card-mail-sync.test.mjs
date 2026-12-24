@@ -120,7 +120,7 @@ test('受け取った内容の形式を確かめる',()=>{
 const URL_OK='https://script.google.com/macros/s/AKfy_test-1/exec';
 test('合言葉は本文で送り、Googleのスクリプト以外のURLへは送らない',async()=>{
   respond=()=>JSON.stringify({version:1,bills:[bill()]});requests.length=0;
-  assert.equal((await fn('fetchCardBills')({url:URL_OK,key:'k'})).length,1);
+  assert.deepEqual(plain(await fn('fetchCardBills')({url:URL_OK,key:'k'})),{bills:[bill()],usages:null});
   assert.ok(!requests[0].url.includes('k='));
   assert.equal(requests[0].options.body,'{"key":"k"}');
   for(const url of ['','http://script.google.com/macros/s/a/exec','https://example.com/macros/s/a/exec','https://script.google.com.example.com/macros/s/a/exec',URL_OK.replace('/exec','/dev')])

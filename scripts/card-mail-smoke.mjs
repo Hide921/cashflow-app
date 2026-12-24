@@ -65,6 +65,8 @@ try{
   const amounts=async()=>Object.values((await cardTx()).overrides||{});
   const openSettings=async()=>{await page.getByRole('button',{name:'設定を開く'}).click();await page.getByRole('heading',{name:'カードの引き落とし額（メールから自動反映）'}).scrollIntoViewIfNeeded();};
 
+  const openAnalysis=async()=>{await page.getByRole('button',{name:'分析',exact:true}).filter({visible:true}).first().click();await page.getByText('カード明細の取り込み').scrollIntoViewIfNeeded();};
+
   await page.goto(origin+'/');
   await page.waitForFunction(()=>getComputedStyle(document.querySelector('header')||document.body).position==='sticky');
   assert.equal(received.length,0,'設定するまで通信しない');
@@ -104,6 +106,35 @@ try{
   assert.equal(received.length,before+1);
   assert.deepEqual(await page.evaluate(()=>window.fixtureWrites.filter(key=>key==='transactions')),[]);
 
+  // 利用のメールも届くと、次の引き落としの見込みと、請求の届いた月の内訳が入る。
+  const payMonth=payDate.slice(0,7);
+  await page.getByText('スクリプトを新しい内容に更新すると').waitFor();
+  reply={...reply,usages:[{id:'u1',card:'架空カード(Visa)',date:sentDate,store:'架空スーパー',amount:8000,payMonth,once:true},{id:'u2',card:'架空カード(Visa)',date:sentDate,store:'',amount:60000,payMonth:'',once:true}]};
+  await page.getByRole('button',{name:'今すぐ確認'}).click();
+  await page.getByText(/カードの利用から見込みを更新: 架空カード .*¥60,000.*カードの内訳を追加: 架空カード/).waitFor();
+  await page.getByText('利用はこれまで ¥60,000（1件）。この額を見込みにしています').waitFor();
+  assert.deepEqual(Object.values((await cardTx()).usageEstimates),[60000]);
+  assert.deepEqual(await amounts(),[11000],'見込みは確定額に混ぜない');
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'スマホ幅で横にはみ出さない');
+  await page.getByText('利用はこれまで ¥60,000').scrollIntoViewIfNeeded();
+  await page.screenshot({path:path.join(output,'card-usage-settings.png')});
+  await page.reload();
+  await openAnalysis();
+  await page.getByText('2件・架空カード・メールから').waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.fixtureWrites.filter(key=>['transactions','cardStatements'].includes(key))),[],'開き直しても保存し直さない');
+  await page.getByRole('button',{name:'分類を直す'}).click();
+  await page.getByRole('dialog').getByLabel('架空スーパーのカテゴリ').selectOption('日用品');
+  await page.screenshot({path:path.join(output,'card-usage-categories.png')});
+  await page.getByRole('dialog').getByRole('button',{name:'保存',exact:true}).click();
+  await page.waitForFunction(()=>window.fixtureCloud.cardStatements?.stores['架空スーパー']==='日用品');
+  assert.equal(await page.evaluate(()=>window.fixtureCloud.cardStatements.statements[0].auto),true);
+  await page.getByRole('listitem').filter({hasText:'メールから'}).getByRole('button',{name:'削除'}).click();
+  await page.waitForFunction(()=>window.fixtureCloud.cardStatements.statements.length===0);
+  await page.reload();
+  await openSettings();
+  await page.getByText('利用はこれまで ¥60,000').waitFor();
+  assert.equal(await page.evaluate(()=>window.fixtureCloud.cardStatements.statements.length),0,'削除した内訳を作り直さない');
+
   // 取得に失敗しても、アプリと反映済みの金額はそのまま使える。
   reply='<!DOCTYPE html><title>ログイン</title>';
   await page.getByRole('button',{name:'今すぐ確認'}).click();
@@ -111,9 +142,10 @@ try{
   assert.deepEqual(await amounts(),[11000]);
   await page.getByRole('button',{name:'自動反映をやめる'}).click();
   await page.waitForFunction(()=>!window.fixtureCloud.preferences.cardMail);
+  await page.waitForFunction(()=>window.fixtureCloud.transactions.every(tx=>!tx.usageEstimates));
   assert.deepEqual(await amounts(),[11000]);
   assert.deepEqual(errors,[]);
-  console.log('画面確認完了: 接続・反映先の選択と変更・起動時の自動反映・二重反映なし・取得失敗・解除');
+  console.log('画面確認完了: 接続・反映先の選択と変更・起動時の自動反映・二重反映なし・利用からの見込み・内訳の分類と削除・取得失敗・解除');
 }finally{
   await browser?.close();await new Promise(resolve=>server.close(resolve));
 }

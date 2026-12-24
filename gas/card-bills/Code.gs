@@ -1,8 +1,10 @@
 /**
- * カード会社のお知らせメールから、引き落とし額だけを取り出して資金管理アプリへ返す。
+ * カード会社のお知らせメールから、引き落とし額とカードの利用（日付・店名・金額）を取り出して資金管理アプリへ返す。
  * Gmail は読み取り専用。氏名・口座・メール本文は返さない。設定手順: docs/card-mail-setup.md
  */
 const LOOKBACK_DAYS = 45;
+// 請求より前の月の利用も要るので、利用のメールは長めに読む。
+const USAGE_LOOKBACK_DAYS = 70;
 const DATE = '(\\d{4})\\s*[年/]\\s*(\\d{1,2})\\s*[月/]\\s*(\\d{1,2})';
 const YEN = '(?:¥\\s*([\\d,]+)|([\\d,]+)\\s*円)';
 
@@ -16,6 +18,12 @@ const MAIL_RULES = [
   { from: 'statement@vpass.ne.jp', subject: /お支払い?金額のお知らせ/, search: 'お支払い金額のお知らせ', provisional: false, read: readSmbc }
 ];
 
+// カードを使うたびに届くメール。請求が届くまでの見込みと、楽天カードの内訳に使う。
+const USAGE_RULES = [
+  { from: 'info@mail.rakuten-card.co.jp', subject: /^(【速報版】)?カード利用のお知らせ/, search: 'カード利用のお知らせ', read: readRakutenUsage },
+  { from: 'paypaycard-info@mail.paypay-card.co.jp', subject: /利用速報$/, search: '利用速報', read: readPayPayUsage }
+];
+
 /** 最初に1回実行する。Gmail の許可を求め、アプリに登録する合言葉を実行ログに出す。 */
 function setup() {
   const props = PropertiesService.getScriptProperties();
@@ -23,6 +31,7 @@ function setup() {
   const bills = collectCardBills();
   console.log('合言葉: ' + props.getProperty('KEY'));
   console.log('見つかったカード: ' + (Array.from(new Set(bills.map(bill => bill.card))).join('、') || 'なし'));
+  console.log('見つかった利用: ' + collectCardUsages().length + '件');
 }
 
 /** 合言葉を作り直す。アプリ側の合言葉も入れ直すまで、前の合言葉では取得できなくなる。 */
@@ -43,7 +52,7 @@ function doPost(e) {
   try { given = JSON.parse(e.postData.contents).key; } catch (error) { given = ''; }
   if (given !== key) return json_({ error: 'unauthorized' });
   try {
-    return json_({ version: 1, bills: collectCardBills() });
+    return json_({ version: 1, bills: collectCardBills(), usages: collectCardUsages() });
   } catch (error) {
     console.error(error);
     return json_({ error: 'failed' });
@@ -55,23 +64,11 @@ function json_(value) {
 }
 
 function collectCardBills() {
-  const ids = new Set();
-  const query = 'newer_than:' + LOOKBACK_DAYS + 'd {' + MAIL_RULES.map(rule => '(from:' + rule.from + ' subject:"' + rule.search + '")').join(' ') + '}';
-  let pageToken;
-  do {
-    const options = { q: query, maxResults: 100 };
-    if (pageToken) options.pageToken = pageToken;
-    const page = Gmail.Users.Messages.list('me', options);
-    (page.messages || []).forEach(message => ids.add(message.id));
-    pageToken = page.nextPageToken;
-  } while (pageToken);
   const bills = [];
-  ids.forEach(id => {
-    const message = Gmail.Users.Messages.get('me', id, { format: 'full' });
-    const mail = { from: header_(message.payload, 'From'), subject: header_(message.payload, 'Subject') };
+  eachMail_(MAIL_RULES, LOOKBACK_DAYS, (message, mail) => {
     const receivedAt = Number(message.internalDate);
     readMessage_(mail, message.payload).forEach((bill, index) => bills.push({
-      id: id + ':' + index,
+      id: message.id + ':' + index,
       card: bill.card,
       payDate: bill.payDate,
       sentDate: Utilities.formatDate(new Date(receivedAt), 'Asia/Tokyo', 'yyyy-MM-dd'),
@@ -81,6 +78,32 @@ function collectCardBills() {
     }));
   });
   return bills;
+}
+
+function collectCardUsages() {
+  const usages = [];
+  eachMail_(USAGE_RULES, USAGE_LOOKBACK_DAYS, (message, mail) => {
+    parseUsageMail({ from: mail.from, subject: mail.subject, text: partText_(message.payload, 'text/plain') })
+      .forEach((usage, index) => usages.push(Object.assign({ id: message.id + ':' + index }, usage)));
+  });
+  return usages;
+}
+
+function eachMail_(rules, days, callback) {
+  const ids = new Set();
+  const query = 'newer_than:' + days + 'd {' + rules.map(rule => '(from:' + rule.from + ' subject:"' + rule.search + '")').join(' ') + '}';
+  let pageToken;
+  do {
+    const options = { q: query, maxResults: 100 };
+    if (pageToken) options.pageToken = pageToken;
+    const page = Gmail.Users.Messages.list('me', options);
+    (page.messages || []).forEach(message => ids.add(message.id));
+    pageToken = page.nextPageToken;
+  } while (pageToken);
+  ids.forEach(id => {
+    const message = Gmail.Users.Messages.get('me', id, { format: 'full' });
+    callback(message, { from: header_(message.payload, 'From'), subject: header_(message.payload, 'Subject') });
+  });
 }
 
 // テキスト版を優先し、金額がなければ HTML 版を読む。
@@ -98,14 +121,47 @@ function readMessage_(mail, payload) {
 
 /** @return {{card:string,payDate:string,amount:?number,provisional:boolean}[]} 対象外のメールは [] */
 function parseCardMail(mail) {
-  const address = (String(mail.from).match(/<([^<>]+)>\s*$/) || [null, mail.from])[1].trim().toLowerCase();
-  const subject = normalize_(mail.subject);
-  const rule = MAIL_RULES.find(item => item.from === address && item.subject.test(subject));
+  const rule = findRule_(MAIL_RULES, mail);
   if (!rule) return [];
   return rule.read(normalize_(mail.text))
     .map(bill => ({ card: bill.card, payDate: bill.payDate, amount: bill.amount, provisional: rule.provisional }))
     // 仮確定は後から確定が届くので、読めないものは省く。
     .filter(bill => bill.amount !== null || !bill.provisional);
+}
+
+/** payMonth があるのは楽天カードの確定版だけ。once は1回払い。対象外のメールは [] */
+function parseUsageMail(mail) {
+  const rule = findRule_(USAGE_RULES, mail);
+  return rule ? rule.read(normalize_(mail.text)) : [];
+}
+
+function findRule_(rules, mail) {
+  const address = (String(mail.from).match(/<([^<>]+)>\s*$/) || [null, mail.from])[1].trim().toLowerCase();
+  const subject = normalize_(mail.subject);
+  return rules.find(rule => rule.from === address && rule.subject.test(subject));
+}
+
+function readRakutenUsage(text) {
+  const card = find_(text, /(楽天[^\s]*カード\s?\([^)]{1,20}\))をご利用/) || '楽天カード';
+  return text.split(/■\s*利用日:\s*/).slice(1).map(row => {
+    const month = row.match(/■\s*支払月:\s*(\d{4})\/(\d{1,2})/);
+    const method = find_(row, /■\s*支払方法:\s*(\S+)/);
+    return {
+      card: card,
+      date: date_(row, '^'),
+      store: find_(row, /■\s*利用先:\s*(.{1,80}?)\s*■/),
+      amount: amount_(row, '■\\s*利用金額:\\s*'),
+      payMonth: month ? month[1] + '-' + month[2].padStart(2, '0') : '',
+      once: !method || method === '1回'
+    };
+  }).filter(usage => usage.date && usage.amount !== null);
+}
+
+// 店名は「国内加盟店」としか載らないので返さない。キャッシングは翌月の一括払いにならないので除く。
+function readPayPayUsage(text) {
+  const row = text.match(new RegExp('^(\\S*カード\\s?\\([^)]{1,20}\\))\\s*利用速報\\s+(.{1,60}?)\\s+' + DATE + '日\\s*\\d{1,2}:\\d{2}\\s+([\\d,]+)\\s*円'));
+  if (!row || /キャッシング/.test(row[2])) return [];
+  return [{ card: row[1], date: row[3] + '-' + row[4].padStart(2, '0') + '-' + row[5].padStart(2, '0'), store: '', amount: Number(row[6].replace(/,/g, '')), payMonth: '', once: true }];
 }
 
 function readRakuten(text) {
