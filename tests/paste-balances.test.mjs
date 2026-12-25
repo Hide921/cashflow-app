@@ -167,6 +167,63 @@ test('貼ったあとに打ち直した金額を優先し、その組み合わ�
   assert.deepEqual(saved[0][1], {});
 });
 
+test('取得日が今日より前の口座は、取得日と差額を見て1回で全部入れられる', () => {
+  const { draw, saved } = dialog({ estimates: { a: 1, b: 100000, c: 40000 } });
+  paste(draw(), `架空銀行\t186,000円\t${md(day)} 10:20\n見本ネット銀行\t92,000円\t${md(yesterday)} 8:10\n例示信金\t45,000円\t${md(yesterday)} 8:12`);
+  const box = byId(draw(), 'bulk-stale'), text = textOf(box);
+  assert.ok(text.includes('取得日が今日より前の口座が2件'));
+  assert.ok(text.includes(`見本ネット${md(yesterday)}取得¥92,000−¥8,000`), text);
+  assert.ok(text.includes(`例示信金${md(yesterday)}取得¥45,000+¥5,000`), text);
+  assert.ok(!text.includes('架空銀行'));
+  button(box, '2口座にまとめて入れる').props.onClick();
+  assert.equal(byId(draw(), 'bulk-balance-b').props.value, '92,000');
+  assert.equal(byId(draw(), 'bulk-balance-c').props.value, '45,000');
+  assert.equal(byId(draw(), 'bulk-stale'), undefined);
+  assert.equal(saved.length, 0);
+  button(draw(), '3口座を保存').props.onClick();
+  assert.deepEqual(saved[0][0].map(item => [item.id, item.balance]), [['a', 186000], ['b', 92000], ['c', 45000]]);
+  assert.deepEqual(saved[0][1], { a: '架空銀行', b: '見本ネット銀行', c: '例示信金' });
+});
+
+test('まとめて入れるとき、打ち込んだ口座と口座が決めきれないものには触らない', () => {
+  const four = [...accounts, { id: 'd', name: 'ふたつ銀行', bankName: '', balance: 4, color: '#333' }];
+  const { draw } = dialog({ accounts: four, estimates: { a: 1, b: 2, c: 3, d: 4 } });
+  const old = md(yesterday);
+  paste(draw(), `架空銀行\t100円\t${old}\n見本ネット銀行\t200円\t${old}\n例示信金\t300円\t${old}\nふたつ銀行\t400円\t${old}\nふたつ銀行\t500円\t${old}`);
+  byId(draw(), 'bulk-balance-a').props.onChange({ target: { value: '999' } });
+  button(byId(draw(), 'bulk-stale'), '2口座にまとめて入れる').props.onClick();
+  assert.deepEqual(['a', 'b', 'c', 'd'].map(id => byId(draw(), `bulk-balance-${id}`).props.value), ['999', '200', '300', '']);
+});
+
+test('取得日の古い口座が1つだけなら、まとめて入れるボタンは出さない', () => {
+  const { draw } = dialog();
+  paste(draw(), `架空銀行\t186,000円\t${md(day)}\n見本ネット銀行\t92,000円\t${md(yesterday)}`);
+  assert.equal(byId(draw(), 'bulk-stale'), undefined);
+  assert.ok(button(draw(), 'この金額を入れる'));
+});
+
+test('取得日が今日より前の金額には今日の予定がまだ入っていないものとして計算する', () => {
+  const todayEvents = account => account.id === 'b' ? [{ aid: 'b', amt: -30000, tx: { label: '家賃' } }] : [];
+  const { draw, saved } = dialog({ estimates: { a: 1, b: 70000, c: 3 }, todayEvents });
+  const list = date => `見本ネット銀行\t92,000円\t${md(date)}\n例示信金\t45,000円\t${md(date)}`;
+  const reflected = () => nodes(draw(), node => node.type === 'input' && node.props.type === 'checkbox')[0].props;
+  paste(draw(), list(yesterday));
+  // 92,000 から今日の家賃 30,000 を引いた 62,000 と、見込み 70,000 の差。
+  assert.ok(textOf(byId(draw(), 'bulk-stale')).includes('−¥8,000まだ入っていない今日の予定 −¥30,000 を加えた差'));
+  button(draw(), '2口座にまとめて入れる').props.onClick();
+  assert.equal(reflected().checked, false);
+  button(draw(), '2口座を保存').props.onClick();
+  assert.deepEqual(saved[0][0].map(item => [item.id, item.balance, item.balanceIncludesAsOfDay]), [['b', 92000, false], ['c', 45000, false]]);
+  // 自分で選び直せば、その選択に従う。
+  reflected().onChange({ target: { checked: true } });
+  assert.equal(reflected().checked, true);
+  // 今日取得した一覧なら、今までどおり反映済みとして扱う。
+  const fresh = dialog({ estimates: { a: 1, b: 70000, c: 3 }, todayEvents });
+  paste(fresh.draw(), list(day));
+  button(fresh.draw(), '2口座を保存').props.onClick();
+  assert.equal(fresh.saved[0][0][0].balanceIncludesAsOfDay, true);
+});
+
 test('取得日が去年なら、今年の日付と見間違えないよう年も出す', () => {
   const { draw } = dialog(), lastYear = `${+day.slice(0, 4) - 1}/1/5`;
   paste(draw(), `架空銀行\t186,000円\t${lastYear} 10:03`);
