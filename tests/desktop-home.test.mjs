@@ -134,7 +134,7 @@ test('残高表は変動日で始まり、選んだ表示単位を次回も使�
 
 test('予定の移動中だけ日次になり、終わると元の表示に戻る。選択としては保存しない', () => {
   const app = appContext();
-  button(app.render('BalanceTable', tableProps), '予定を移動').props.onClick();
+  nodes(app.render('BalanceTable', tableProps), node => node.type?.name === 'RowMenu').flatMap(node => node.props.items).find(item => item.label === '予定を移動').run();
   const moving = app.render('BalanceTable', tableProps);
   assert.deepEqual(pressed(moving), ['日次']);
   button(moving, '移動').props.onClick();

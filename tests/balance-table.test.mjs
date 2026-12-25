@@ -105,6 +105,8 @@ test('単発給与は対象月を保持し、振替は両口座の残高を同�
   assert.equal(rows.at(-1).b, 100);
 });
 
+// 残高表の「…」にある操作を選ぶ。
+const pickMenu = (tree, label) => nodes(tree, node => node.type?.name === 'RowMenu').flatMap(node => node.props.items).find(item => item.label === label).run();
 test('残高表の予定を同じ口座の別日へドロップし、別口座への移動を防ぐ', () => {
   const app = appContext();
   const from = app.evaluate('fmt(addDays(todayD(),1))');
@@ -113,7 +115,7 @@ test('残高表の予定を同じ口座の別日へドロップし、別口座�
   const props = { accounts: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }], fData: [{ date: from, a: 400, b: 0 }, { date: to, a: 400, b: 0 }], txEventMap: { [from]: { a: [{ txId: 'rent', label: '家賃', amt: -100 }] } }, onMoveTx: (...args) => { calls.push(args); return {}; } };
   let tree = app.evaluate('BalanceTable')(props);
   assert.equal(nodes(tree, node => node.props?.draggable).length, 0);
-  nodes(tree, node => node.type === 'button' && textOf(node) === '予定を移動')[0].props.onClick();
+  pickMenu(tree, '予定を移動');
   app.resetHooks(); tree = app.evaluate('BalanceTable')(props);
   const item = nodes(tree, node => node.props?.draggable)[0];
   item.props.onDragStart({ dataTransfer: { setData() {} } });
@@ -174,8 +176,6 @@ test('変動日表示から日次に戻すと任意の日付へ取引を追加�
   app.resetHooks();
   tree = app.evaluate('BalanceTable')(props);
   assert.equal(nodes(tree, node => node.type === 'th').length, 4);
-  assert.match(textOf(tree), /3\/5日/);
-  assert.match(textOf(tree), /日付を指定して追加するには「日次」へ/);
   nodes(tree, node => node.type === 'button' && textOf(node) === '日次')[0].props.onClick();
   app.resetHooks();
   tree = app.evaluate('BalanceTable')(props);
@@ -434,7 +434,7 @@ test('残高表で口座の表示を切り替え、すべて非表示から復�
     onShowAllAccounts: () => { props.hiddenAccIds = new Set(); },
   };
   let tree = app.evaluate('BalanceTable')(props);
-  nodes(tree, node => node.type === 'button' && textOf(node).includes('表示口座'))[0].props.onClick();
+  pickMenu(tree, '表示する口座');
   app.resetHooks();
   tree = app.evaluate('BalanceTable')(props);
   nodes(tree, node => node.type === 'button' && node.props?.['aria-pressed'] === true && textOf(node).includes('銀行A'))[0].props.onClick();

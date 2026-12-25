@@ -654,7 +654,7 @@ test('Google Finance用CSVは選択肢で信用の扱いを選び、既定の「
     { id: 'm', ticker: 'NVDA', market: 'US', tradeType: 'margin', quantity: 5, avgPrice: 120 },
   ], log: [], collateral: [] };
   const render = () => { app.resetHooks(); return app.evaluate('InvestmentHub')({ data, onReload: () => {}, onStocksChange: () => {}, onEmbeddedChange: () => {} }); };
-  findElement(render(), node => node.type === 'button' && node.props.children?.includes?.('Google Finance用CSV')).props.onClick();
+  findElement(render(), node => node.type === 'button' && node.props['aria-label'] === 'Google Finance用CSV').props.onClick();
   const menuTree = render();
   const spot = findElement(menuTree, node => node.type === 'button' && JSON.stringify(node.props.children).includes('現物・投資信託のみ（1銘柄）'));
   const margin = findElement(menuTree, node => node.type === 'button' && JSON.stringify(node.props.children).includes('信用取引も含める（+1銘柄）'));
