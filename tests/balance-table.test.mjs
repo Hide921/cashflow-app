@@ -290,17 +290,17 @@ test('給与の編集はポップアップで開き、保存時に千葉銀へ�
   assert.equal(props.txs[0].startDate, app.evaluate(`fmt(prevBizDay(parseISO('${month}-15')))`));
 });
 
-test('千葉銀がなければ給与を保存しない', () => {
+test('口座がなければ給与を保存しない', () => {
   const app = appContext();
   let changes = 0;
-  const props = { accounts: [{ id: 'other', name: '別の口座' }], txs: [], onChange: () => { changes++; }, onDelete: () => {}, addToast: () => {} };
+  const props = { accounts: [], txs: [], onChange: () => { changes++; }, onDelete: () => {}, addToast: () => {} };
   let tree = app.evaluate('SalaryManager')(props);
   nodes(tree, node => node.type === 'button' && textOf(node).includes('月給を追加'))[0].props.onClick();
   app.resetHooks(); tree = app.evaluate('SalaryManager')(props);
   nodes(tree, node => node.type === 'form')[0].props.onSubmit({ preventDefault() {} });
   app.resetHooks(); tree = app.evaluate('SalaryManager')(props);
   assert.equal(changes, 0);
-  assert.match(textOf(tree), /千葉銀口座が見つかりません/);
+  assert.match(textOf(tree), /入金口座を選んでください/);
 });
 
 test('前月コピーは入力欄を埋め、保存操作までは取引を追加しない', () => {

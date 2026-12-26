@@ -9,13 +9,13 @@ import assert from 'node:assert/strict';
 const require=createRequire(import.meta.url);
 const {chromium}=require(process.env.PLAYWRIGHT_PATH||'playwright');
 const root=fileURLToPath(new URL('../',import.meta.url));
-const modules=process.env.REACT_MODULES||path.join(root,'node_modules');
 const output=path.join(root,'.artifacts');await mkdir(output,{recursive:true});
 const files={'/':'index.html','/account-storage.js':'account-storage.js','/investment-boot.js':'investment-boot.js'};
 const server=createServer(async(req,res)=>{
-  const file=files[new URL(req.url,'http://localhost').pathname];
+  const pathname=new URL(req.url,'http://localhost').pathname;
+  const file=files[pathname]||(/^\/(app\.css|sw\.js|manifest\.webmanifest|(vendor|icons)\/[\w.-]+)$/.test(pathname)?pathname.slice(1):'');
   if(!file){res.writeHead(404);res.end();return;}
-  res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':'text/html');
+  res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html');
   res.end(await readFile(path.join(root,file)));
 });
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -34,10 +34,8 @@ try{
   context.setDefaultTimeout(15000);
   await context.route('**/*',async route=>{
     const request=route.request(),url=request.url();
-    if(url.startsWith(origin)||url.startsWith('https://cdn.tailwindcss.com/'))return route.continue();
+    if(url.startsWith(origin))return route.continue();
     if(url===scriptUrl){received.push({method:request.method(),body:request.postData()});return route.fulfill({contentType:'application/json',headers:{'access-control-allow-origin':'*'},body:typeof reply==='string'?reply:JSON.stringify(reply)});}
-    for(const [name,file] of [['react@','react/umd/react.production.min.js'],['react-dom@','react-dom/umd/react-dom.production.min.js']])
-      if(url.includes(`unpkg.com/${name}`))return route.fulfill({contentType:'application/javascript',body:await readFile(path.join(modules,file),'utf8')});
     return route.abort();
   });
   await context.addInitScript(({day})=>{
@@ -60,7 +58,8 @@ try{
   const page=await context.newPage(),errors=[];
   page.on('pageerror',error=>errors.push(error.message));
   page.on('console',message=>{if(message.type()==='error'&&!message.text().includes('Failed to load resource'))errors.push(message.text());});
-  page.on('dialog',dialog=>dialog.accept());
+  // 確認はブラウザ標準ではなくアプリ内の画面で出る。
+  const confirmWith=name=>page.getByRole('alertdialog').getByRole('button',{name,exact:true}).click();
   const cardTx=()=>page.evaluate(()=>window.fixtureCloud.transactions.find(tx=>tx.id==='card'));
   const amounts=async()=>Object.values((await cardTx()).overrides||{});
   const openSettings=async()=>{await page.getByRole('button',{name:'設定を開く'}).click();await page.getByRole('heading',{name:'カードの引き落とし額（メールから自動反映）'}).scrollIntoViewIfNeeded();};
@@ -129,6 +128,7 @@ try{
   await page.waitForFunction(()=>window.fixtureCloud.cardStatements?.stores['架空スーパー']==='日用品');
   assert.equal(await page.evaluate(()=>window.fixtureCloud.cardStatements.statements[0].auto),true);
   await page.getByRole('listitem').filter({hasText:'メールから'}).getByRole('button',{name:'削除'}).click();
+  await confirmWith('削除する');
   await page.waitForFunction(()=>window.fixtureCloud.cardStatements.statements.length===0);
   await page.reload();
   await openSettings();
@@ -141,6 +141,7 @@ try{
   await page.getByRole('alert').filter({hasText:'全員'}).waitFor();
   assert.deepEqual(await amounts(),[11000]);
   await page.getByRole('button',{name:'自動反映をやめる'}).click();
+  await confirmWith('やめる');
   await page.waitForFunction(()=>!window.fixtureCloud.preferences.cardMail);
   await page.waitForFunction(()=>window.fixtureCloud.transactions.every(tx=>!tx.usageEstimates));
   assert.deepEqual(await amounts(),[11000]);

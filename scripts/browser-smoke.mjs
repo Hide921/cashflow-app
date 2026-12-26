@@ -13,10 +13,10 @@ const output=path.join(root,'.artifacts');await mkdir(output,{recursive:true});
 const server=createServer(async(req,res)=>{
   const pathname=new URL(req.url,'http://localhost').pathname.replace(/^\/release/,'');
   const files={'/':'index.html','/index.html':'index.html','/account-storage.js':'account-storage.js','/investment-boot.js':'investment-boot.js','/investment-full.html':'public/investment-full.html','/favicon.svg':'public/favicon.svg'};
-  let file=files[pathname];
+  let file=files[pathname]||(/^\/(app\.css|sw\.js|manifest\.webmanifest|(vendor|icons)\/[\w.-]+)$/.test(pathname)?pathname.slice(1):'');
   if(!file){res.writeHead(404);res.end();return;}
   if(req.url.startsWith('/release/'))file='dist/'+file.replace(/^public\//,'');
-  res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.svg')?'image/svg+xml':'text/html');
+  res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':file.endsWith('.svg')?'image/svg+xml':'text/html');
   res.end(await readFile(path.join(root,file)));
 });
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -28,9 +28,6 @@ try{
   await context.route('**/*',async route=>{
     const url=route.request().url();
     if(url.startsWith(origin))return route.continue();
-    if(url.includes('unpkg.com/react@'))return route.fulfill({contentType:'application/javascript',body:await readFile(path.join(root,'node_modules/react/umd/react.production.min.js'),'utf8')});
-    if(url.includes('unpkg.com/react-dom@'))return route.fulfill({contentType:'application/javascript',body:await readFile(path.join(root,'node_modules/react-dom/umd/react-dom.production.min.js'),'utf8')});
-    if(url.startsWith('https://cdn.tailwindcss.com/'))return route.continue();
     return route.abort();
   });
   await context.addInitScript(()=>{
@@ -58,7 +55,7 @@ try{
   page.on('dialog',dialog=>dialog.dismiss());
   await page.goto(origin+'/?view=salary');
   await page.getByRole('heading',{name:'給与・賞与',exact:true}).waitFor();
-  // Tailwind の適用を待ってから幅と表示を検査する。
+  // スタイルの適用を待ってから幅と表示を検査する。
   await page.waitForFunction(()=>getComputedStyle(document.querySelector('header')).position==='sticky');
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'スマホで画面全体が横にはみ出していない');
   await page.getByRole('button',{name:'ダークモードに切替'}).click();

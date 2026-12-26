@@ -6,10 +6,12 @@
   "scripts": {
     "dev": "vite",
     "test": "node --test tests/*.mjs",
+    "css": "node scripts/build-css.mjs",
     "build": "node scripts/build.mjs",
     "check": "npm test && npm run build"
   },
   "devDependencies": {
+    "tailwindcss": "3.4.19",
     "vite": "^5.0.12"
   }
 }

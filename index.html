@@ -2,19 +2,30 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="description" content="口座の残高とこれからの入出金を見通す家計アプリ" />
+  <meta name="theme-color" content="#ffffff" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Cashflow" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
   <title>Cashflow</title>
   <script src="./account-storage.js"></script>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><circle cx='32' cy='32' r='32' fill='%2310b981'/><text x='32' y='46' text-anchor='middle' font-family='sans-serif' font-size='38' font-weight='bold' fill='white'>¥</text></svg>" />
+  <link rel="icon" type="image/png" href="./icons/icon-192.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <script crossorigin src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
-  <script crossorigin src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
-  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
-  <script>tailwind.config={darkMode:'class'}</script>
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.99.2"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+  <script src="./vendor/react-18.3.1.min.js"></script>
+  <script src="./vendor/react-dom-18.3.1.min.js"></script>
+  <script src="./vendor/supabase-js-2.99.2.js"></script>
   <style>
-    html{font-family:'Inter',ui-sans-serif,system-ui,sans-serif}
+    html{font-family:'Inter','Hiragino Sans','Noto Sans JP','Yu Gothic UI',system-ui,sans-serif}
+    body{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}
+    .splash-bar{width:7rem;height:3px;margin:1.25rem auto 0;border-radius:9px;overflow:hidden;background:rgba(148,163,184,.3)}
+    .splash-bar::after{content:'';display:block;width:40%;height:100%;border-radius:9px;background:#34d399;animation:splash 1.1s ease-in-out infinite}
+    @keyframes splash{from{transform:translateX(-110%)}to{transform:translateX(270%)}}
+    .splash-help{visibility:hidden;animation:splash-help .3s 8s forwards}
+    @keyframes splash-help{to{visibility:visible}}
     .dark ::-webkit-scrollbar{background:#0f172a}
     .dark ::-webkit-scrollbar-thumb{background:#334155;border-radius:4px}
     .dark input[type=date]::-webkit-calendar-picker-indicator{filter:invert(0.7)}
@@ -32,13 +43,14 @@
     @keyframes rec-saved-1{from{background-color:rgba(16,185,129,.28)}}
     .rec-saved-0{animation:rec-saved-0 1.1s ease-out}.rec-saved-1{animation:rec-saved-1 1.1s ease-out}
     @media (pointer:coarse){button:not([role=tab]),summary{min-height:44px}input:not([type=checkbox]):not([type=radio]),select,textarea{font-size:16px!important}}
-    @media (prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:0.01ms!important;transition-duration:0.01ms!important}}
+    @media (prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:0.01ms!important;animation-iteration-count:1!important;transition-duration:0.01ms!important}}
   </style>
+  <link rel="stylesheet" href="./app.css?v=29957a11fd" />
 </head>
 <body class="min-h-screen">
 <!-- Apply dark class before React renders to avoid flash -->
-<script>try{if(localStorage.getItem('cf_dark')==='1')document.documentElement.classList.add('dark')}catch{}</script>
-<div id="root"><div style="max-width:32rem;margin:20vh auto;padding:24px;font-family:system-ui;text-align:center"><p role="status">Cashflow を読み込んでいます…</p><p style="font-size:14px">画面が切り替わらない場合は、通信状況を確認して再読み込みしてください。</p><button onclick="location.reload()" style="padding:12px 24px;border-radius:12px;border:1px solid #94a3b8">再読み込み</button></div></div>
+<script>try{if(localStorage.getItem('cf_dark')==='1'){document.documentElement.classList.add('dark');document.querySelector('meta[name=theme-color]').content='#111827'}}catch{}</script>
+<div id="root"><div class="min-h-screen bg-[#f7f7f5] dark:bg-gray-950 flex flex-col items-center justify-center px-6 text-center"><div class="w-14 h-14 rounded-2xl bg-slate-900 dark:bg-slate-100 flex items-center justify-center text-2xl font-bold text-white dark:text-slate-950" aria-hidden="true">¥</div><div class="splash-bar" role="status" aria-label="読み込んでいます"></div><div class="splash-help mt-8 text-sm text-gray-600 dark:text-gray-300"><p>時間がかかっています。通信状況を確認してください。</p><button onclick="location.reload()" class="mt-3 rounded-xl border border-gray-300 dark:border-gray-600 px-5 py-2.5 font-semibold">再読み込み</button></div></div></div>
 <script>
 const { useState, useEffect, useMemo, useRef, createElement: h } = React;
 
@@ -131,8 +143,15 @@ const LS_PENDING='cf_pending_v1';
 let accountStorage=null;
 function localGet(key){try{if(window.CashflowStorage&&!accountStorage&&key!=='cf_dark')return null;return (accountStorage||localStorage).getItem(key);}catch{return null;}}
 function localSet(key,value){try{if(window.CashflowStorage&&!accountStorage&&key!=='cf_dark')return false;(accountStorage||localStorage).setItem(key,value);return true;}catch{return false;}}
+// 圏外では期限切れのログインを更新できない。ログアウトしていなければ、この端末に保存した内容だけを開く。
+const AUTH_TOKEN_KEY='sb-ugyashjjxoezvlnjtizw-auth-token';
+let offlineSession=false;
+function savedSession(){
+  try{const saved=JSON.parse(localStorage.getItem(AUTH_TOKEN_KEY)||'null');return saved?.refresh_token&&saved.user?.id?saved:null;}catch{return null;}
+}
 async function assertAccountSession(){
   if(!accountStorage)return;
+  if(offlineSession&&!navigator.onLine)throw new Error('オフラインです');
   const {data,error}=await _sb.auth.getSession();
   if(error||data?.session?.user?.id!==accountStorage.userId)throw new Error('ログイン状態が変わりました。ページを開き直してください');
 }
@@ -1530,18 +1549,31 @@ function RowMenu({label,items}){
 }
 const skipMenuItem=run=>({label:'先に払った',note:'予定日より前に払い、残高に反映済みの回を予定から外す',run});
 // 外側に触れて閉じるのはこの確認画面だけ。入力する画面は、打った内容が消えないようボタンと Esc だけで閉じる。
-function ConfirmDialog({ title, message, onConfirm, onCancel, confirmLabel='削除する' }){
+function ConfirmDialog({ title, message, onConfirm, onCancel, confirmLabel='削除する', danger=true }){
   const dialogRef=useModalDialog(true,onCancel);
   return h('div',{className:'fixed inset-0 bg-black/50 dark:bg-black/70 flex items-center justify-center z-[200] px-4',onClick:e=>{if(e.target===e.currentTarget)onCancel();}},
     h('div',{ref:dialogRef,role:'alertdialog','aria-modal':'true','aria-labelledby':title?'confirm-title':undefined,'aria-label':title?undefined:'操作の確認','aria-describedby':'confirm-message',className:'bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-sm p-6 max-h-[calc(100dvh-2rem)] overflow-y-auto'},
       title&&h('h3',{id:'confirm-title',className:'text-base font-semibold text-gray-800 dark:text-gray-100 mb-2'},title),
       h('p',{id:'confirm-message',className:'text-sm text-gray-500 dark:text-gray-400 mb-5'},message),
       h('div',{className:'flex gap-3'},
-        h('button',{onClick:onConfirm,className:'flex-1 bg-red-600 text-white py-2.5 rounded-xl text-sm font-semibold hover:bg-red-700 active:bg-red-800 transition-colors shadow-sm'},confirmLabel),
+        h('button',{onClick:onConfirm,className:`flex-1 py-2.5 rounded-xl text-sm font-semibold transition-colors shadow-sm ${danger?'bg-red-600 text-white hover:bg-red-700 active:bg-red-800':'bg-slate-900 text-white dark:bg-white dark:text-slate-900'}`},confirmLabel),
         h('button',{'data-dialog-initial-focus':true,onClick:onCancel,className:'flex-1 border border-gray-200 dark:border-gray-600 py-2.5 rounded-xl text-sm font-medium text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors'},'キャンセル')
       )
     )
   );
+}
+
+// ブラウザ標準の確認の代わり。「はい」のときだけ run を行う。
+let showConfirm=null;
+function askConfirm(options,run){
+  if(showConfirm)showConfirm({...options,run});
+  else if(window.confirm(options.message))run();
+}
+function ConfirmHost(){
+  const [request,setRequest]=useState(null);
+  useEffect(()=>{showConfirm=setRequest;return()=>{showConfirm=null;};},[]);
+  return request&&h('div',{className:'relative z-[500]'},h(ConfirmDialog,{title:request.title,message:request.message,confirmLabel:request.confirmLabel,danger:request.danger!==false,
+    onConfirm:()=>{setRequest(null);request.run();},onCancel:()=>{setRequest(null);request.onCancel?.();}}));
 }
 
 // ─── CSV export ────────────────────────────────────────
@@ -1576,7 +1608,7 @@ function SvgChart({ data, accounts, dark, onDateClick, hiddenAccIds, onToggleAcc
   const tickColor=dark?'#94a3b8':'#64748b';
   const dotStroke=dark?'#0f172a':'#ffffff';
 
-  if(!data.length) return h('div',{className:'flex items-center justify-center h-48 text-gray-400 dark:text-gray-500 text-sm'},'口座を追加するとグラフが表示されます');
+  if(!data.length) return h('div',{className:'flex items-center justify-center h-48 text-gray-500 dark:text-gray-400 text-sm'},'口座を追加するとグラフが表示されます');
 
   const keys=['total',...accounts.map(a=>a.id)];
   const colorMap={total:'#6366f1'};
@@ -1766,7 +1798,7 @@ function AccountManager({ accounts, onChange, addToast, todayBalances={}, todayE
               style:{backgroundColor:c}}))
           )
         ),
-        err&&h('p',{role:'alert',className:'sm:col-span-2 text-red-600 dark:text-red-400 text-sm font-medium'},err),
+        err&&h('p',{role:'alert',className:'sm:col-span-2 text-red-700 dark:text-red-400 text-sm font-medium'},err),
         h('div',{className:'sm:col-span-2 flex gap-2 pt-1'},
           h('button',{type:'submit',className:'bg-gray-900 dark:bg-white text-white dark:text-gray-900 px-5 py-2.5 rounded-xl text-sm font-semibold hover:bg-gray-700 dark:hover:bg-gray-100 transition-colors shadow-sm'},editId?'変更を保存':'口座を追加'),
           h('button',{type:'button',onClick:cancel,className:'border border-gray-200 dark:border-gray-600 px-5 py-2.5 rounded-xl text-sm text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors'},'キャンセル')
@@ -1774,7 +1806,7 @@ function AccountManager({ accounts, onChange, addToast, todayBalances={}, todayE
       )
     ),
     accounts.length===0
-      ?h('p',{className:'text-gray-400 dark:text-gray-500 text-sm py-4'},'口座がまだ登録されていません')
+      ?h('p',{className:'text-gray-500 dark:text-gray-400 text-sm py-4'},'口座がまだ登録されていません')
       :h('ul',{className:cardCls+' max-w-3xl divide-y divide-gray-100 dark:divide-gray-700/60'},accounts.map(a=>{
         const today=todayBalances[a.id]!==undefined?Math.round(todayBalances[a.id]):Number(a.balance),entered=a.balanceAsOf?a.balanceAsOf.slice(5).replace('-','/'):'';
         const note=[a.bankName&&a.bankName!==a.name&&a.bankName,today!==Number(a.balance)?`${entered&&entered+' '}入力 ${Number(a.balance)<0?'-':''}¥${Math.abs(Number(a.balance)).toLocaleString()}`:entered&&`${entered} 入力`].filter(Boolean).join('・');
@@ -2330,7 +2362,7 @@ function OccurrenceDialog({tx,date,skippedKeys,onSave,onClose}){
       h('form',{onSubmit:save,className:'mt-4 space-y-4'},
         h('div',null,
           h('label',{htmlFor:'occurrence-amount',className:'block text-sm font-semibold text-gray-800 dark:text-gray-100'},'金額'),
-          h('div',{className:'mt-1 flex items-center gap-2'},h('span',{className:'text-gray-500'},'¥'),
+          h('div',{className:'mt-1 flex items-center gap-2'},h('span',{className:'text-gray-500 dark:text-gray-400'},'¥'),
             h('input',{id:'occurrence-amount',type:'text',inputMode:'decimal',autoComplete:'off',autoFocus:true,onFocus:e=>e.target.select(),value:amount,onChange:e=>{setAmount(e.target.value);setTouched(true);setError('');},className:`w-full text-right text-lg font-semibold ${inputCls}`}))
         ),
         canOnward&&h('div',{role:'radiogroup','aria-label':'金額を変える範囲',className:'grid gap-2 sm:grid-cols-2'},
@@ -2584,7 +2616,7 @@ function RecurringList({accounts,txs,skippedKeys=new Set(),emptyText='定期取�
     const key=`rec-${field}-${tx.id}`,value=recurringCellText(tx,field);
     return h('span',{className:'relative block min-w-0 flex-1'},
       h('span',{'aria-hidden':true,className:'pointer-events-none absolute left-2 top-1/2 h-2 w-2 -translate-y-1/2 rounded-full',style:{backgroundColor:accounts.find(account=>account.id===value)?.color||'#9ca3af'}}),
-      h('select',{id:key,'aria-label':`${tx.label}の${label}`,value,onChange:e=>commit(tx,field,e.target.value),className:`${cellCls(key,drafts[key]?.error)} cursor-pointer appearance-none truncate pl-6 pr-2 !text-gray-600 dark:!text-gray-300`},
+      h('select',{id:key,'aria-label':`${tx.label}の${label}`,value,onChange:e=>commit(tx,field,e.target.value),className:`${cellCls(key,drafts[key]?.error)} cursor-pointer appearance-none truncate pl-6 pr-2 !text-gray-600 dark:!text-gray-500`},
         !accounts.some(account=>account.id===value)&&h('option',{value},'未設定'),
         accounts.map(account=>h('option',{key:account.id,value:account.id},account.name))));
   }
@@ -2596,7 +2628,7 @@ function RecurringList({accounts,txs,skippedKeys=new Set(),emptyText='定期取�
     const monthly=tx.frequency==='monthly';
     return h('span',{className:'relative block'},
       textCell(tx,'day',monthly?'日':'月日',`text-right tabular-nums ${monthly?'pl-1 pr-6':'px-2'}`,{inputMode:monthly?'numeric':'text',title:nextOccurrence(tx)?`次は ${fmtDisp(nextOccurrence(tx))}`:undefined}),
-      monthly&&h('span',{'aria-hidden':true,className:'pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-xs text-gray-400 dark:text-gray-500'},'日'));
+      monthly&&h('span',{'aria-hidden':true,className:'pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-xs text-gray-500 dark:text-gray-400'},'日'));
   }
   const menu=(tx,date)=>h(RowMenu,{label:`${tx.label}のその他の操作`,items:[
     {label:'詳しく編集',note:'頻度・終了日・カテゴリなど',run:()=>onEdit(tx)},
@@ -2614,11 +2646,11 @@ function RecurringList({accounts,txs,skippedKeys=new Set(),emptyText='定期取�
       dayCell(tx),
       h('span',{className:'flex min-w-0 items-center gap-1.5'},textCell(tx,'name','名前',`px-2 font-semibold truncate ${chips.length?'rec-fit':''}`),chips.map(chip=>h('span',{key:chip,className:chipCls},chip))),
       h('span',{className:`order-4 col-start-2 row-start-2 flex min-w-0 items-center lg:order-none lg:col-auto lg:row-auto lg:pr-0 ${tx.type==='transfer'?`col-span-2 ${once!==usual?'pr-36':'pr-11'}`:''}`},
-        tx.type==='transfer'?[h(React.Fragment,{key:'t'},accountCell(tx,'from','振替元'),h('span',{'aria-hidden':true,className:'px-0.5 text-xs text-gray-400'},'→'),accountCell(tx,'to','振替先'))]:accountCell(tx,'account','口座')),
+        tx.type==='transfer'?[h(React.Fragment,{key:'t'},accountCell(tx,'from','振替元'),h('span',{'aria-hidden':true,className:'px-0.5 text-xs text-gray-500 dark:text-gray-400'},'→'),accountCell(tx,'to','振替先'))]:accountCell(tx,'account','口座')),
       h('span',{className:'flex items-center justify-end gap-2'},
         nextOnce('hidden lg:block'),
         h('span',{className:'block w-full lg:w-28 shrink-0'},
-          textCell(tx,'amount','金額',`px-2 text-right font-semibold tabular-nums ${tx.type==='income'?'!text-emerald-600 dark:!text-emerald-400':''}`,{inputMode:'decimal'}))),
+          textCell(tx,'amount','金額',`px-2 text-right font-semibold tabular-nums ${tx.type==='income'?'!text-emerald-700 dark:text-emerald-400 dark:!text-emerald-700':''}`,{inputMode:'decimal'}))),
       h('span',{className:'order-5 col-start-3 row-start-2 flex items-center justify-self-end gap-1 lg:order-none lg:col-auto lg:row-auto'},nextOnce('lg:hidden'),menu(tx,date)),
       error&&h('p',{role:'alert',className:'order-6 col-span-full px-2 pb-1 text-xs text-rose-600 dark:text-rose-400'},error));
   }
@@ -2626,7 +2658,7 @@ function RecurringList({accounts,txs,skippedKeys=new Set(),emptyText='定期取�
   return h('div',{id:'recurring-list',onFocus:()=>setTouching(true),onBlur:e=>{if(!e.currentTarget.contains(e.relatedTarget))setTouching(false);}},
     groups.filter(group=>group.rows.length).map(group=>h('section',{key:group.type,'aria-label':`定期の${group.label}`,className:'border-b border-gray-100 dark:border-gray-700 pb-2 last:border-0'},
       h('div',{className:'flex items-baseline justify-between px-4 sm:px-6 pt-4 pb-1.5'},
-        h('h3',{className:'text-sm font-bold text-gray-900 dark:text-gray-100'},group.label,h('span',{className:'ml-1.5 text-xs font-medium text-gray-400'},group.rows.length)),
+        h('h3',{className:'text-sm font-bold text-gray-900 dark:text-gray-100'},group.label,h('span',{className:'ml-1.5 text-xs font-medium text-gray-500 dark:text-gray-400'},group.rows.length)),
         group.type!=='transfer'&&h('p',{className:'text-xs text-gray-500 dark:text-gray-400 lg:mr-14'},'月 ',h('span',{className:'text-sm font-bold tabular-nums text-gray-900 dark:text-gray-100'},`¥${Math.round(group.rows.reduce((sum,tx)=>sum+monthlyEquivalent(tx),0)).toLocaleString()}`))),
       h('ul',{className:'divide-y divide-gray-100 dark:divide-gray-700/60 lg:divide-y-0'},group.rows.map(row)),
       h('button',{type:'button',onClick:()=>onAdd(group.type),className:'mx-2 sm:mx-4 mt-0.5 rounded-lg px-2 py-1.5 text-xs font-semibold text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 hover:text-gray-900 dark:hover:text-white'},`＋ ${group.label}を追加`))),
@@ -2662,8 +2694,12 @@ function SalaryManager({accounts,txs,onChange,onDelete,addToast,prefs,onPrefs}){
   const [error,setError]=useState('');
   const [bulkCopy,setBulkCopy]=useState(null);
   const bulkPanelRef=useRef(null);
-  const salaryAccount=accounts.find(account=>account.name?.trim()==='千葉銀')||accounts.find(account=>account.name?.trim()==='千葉銀行');
   const records=txs.filter(tx=>tx.salary&&tx.type==='income');
+  // 最初に入れる入金口座。千葉銀があればそこに固定し、なければ直近の給与と同じ口座にする。
+  const pinnedAccount=accounts.find(account=>account.name?.trim()==='千葉銀')||accounts.find(account=>account.name?.trim()==='千葉銀行');
+  const lastSalary=[...records].sort((a,b)=>b.startDate.localeCompare(a.startDate)).find(tx=>accounts.some(account=>account.id===tx.accountId));
+  const salaryAccount=pinnedAccount||accounts.find(account=>account.id===lastSalary?.accountId)||accounts[0];
+  const accountFor=id=>pinnedAccount||accounts.find(account=>account.id===id)||salaryAccount;
   const existingSalaryCount=txs.filter(tx=>tx.type==='income'&&tx.category==='給与'&&!tx.salary).length;
   const selected=records.filter(tx=>tx.salary.month?.startsWith(`${year}-`))
     .sort((a,b)=>b.salary.month.localeCompare(a.salary.month)||b.startDate.localeCompare(a.startDate));
@@ -2719,7 +2755,7 @@ function SalaryManager({accounts,txs,onChange,onDelete,addToast,prefs,onPrefs}){
     const draft=salaryDraftFromPrevious(source,month);
     if(!draft){setError('前月の支給日を確認してください。');return;}
     setEditId(null);
-    setForm({...draft,accountId:salaryAccount?.id||'',copySourceId:source.id,copiedFrom:prev});
+    setForm({...draft,accountId:accountFor(source.accountId)?.id||'',copySourceId:source.id,copiedFrom:prev});
     setYear(Number(month.slice(0,4)));
     setError('');
   }
@@ -2728,7 +2764,7 @@ function SalaryManager({accounts,txs,onChange,onDelete,addToast,prefs,onPrefs}){
     const part=salaryBreakdown(tx);
     setYear(Number(tx.salary.month.slice(0,4)));
     setEditId(tx.id);
-    setForm({month:tx.salary.month,payDate:tx.salary.payDate||tx.startDate,paySchedule:salaryPaySchedule(tx),kind:tx.salary.kind||'monthly',employer:tx.salary.employer||'',gross:String(part.gross),socialInsurance:String(part.socialInsurance),incomeTax:String(part.incomeTax),residentTax:String(part.residentTax),otherDeductions:String(part.otherDeductions),accountId:salaryAccount?.id||'',originalAccountId:tx.accountId||''});
+    setForm({month:tx.salary.month,payDate:tx.salary.payDate||tx.startDate,paySchedule:salaryPaySchedule(tx),kind:tx.salary.kind||'monthly',employer:tx.salary.employer||'',gross:String(part.gross),socialInsurance:String(part.socialInsurance),incomeTax:String(part.incomeTax),residentTax:String(part.residentTax),otherDeductions:String(part.otherDeductions),accountId:accountFor(tx.accountId)?.id||'',originalAccountId:tx.accountId||''});
     setError('');
   }
   function openBulkCopy(tx){
@@ -2740,10 +2776,10 @@ function SalaryManager({accounts,txs,onChange,onDelete,addToast,prefs,onPrefs}){
   function saveBulkCopy(e){
     e.preventDefault();
     if(!bulkSource||!bulkPlan||bulkPlan.error){setBulkCopy(current=>({...current,error:bulkPlan?.error||'コピー元が見つかりません'}));return;}
-    if(!salaryAccount){setBulkCopy(current=>({...current,error:'千葉銀口座が見つかりません。口座を確認してください。'}));return;}
+    if(!salaryAccount){setBulkCopy(current=>({...current,error:'先に口座を追加してください。'}));return;}
     const targets=bulkPlan.rows.filter(row=>row.status==='作成');
     if(!targets.length){setBulkCopy(current=>({...current,error:'新しく作成する月がありません。範囲を確認してください。'}));return;}
-    const results=targets.map(row=>salaryTransactionFromDraft({...salaryDraftFromSource(bulkSource,row.month),accountId:salaryAccount.id}));
+    const results=targets.map(row=>salaryTransactionFromDraft({...salaryDraftFromSource(bulkSource,row.month),accountId:accountFor(bulkSource.accountId).id}));
     const invalid=results.find(result=>result.error);
     if(invalid){setBulkCopy(current=>({...current,error:invalid.error}));return;}
     const copies=results.map(result=>result.transaction);
@@ -2762,8 +2798,8 @@ function SalaryManager({accounts,txs,onChange,onDelete,addToast,prefs,onPrefs}){
   }
   function save(e){
     e.preventDefault();
-    if(!salaryAccount){setError('千葉銀口座が見つかりません。先に口座を確認してください。');return;}
-    const result=salaryTransactionFromDraft({...form,accountId:salaryAccount.id},editId?txs.find(tx=>tx.id===editId):null);
+    if(!accounts.some(account=>account.id===form.accountId)){setError('入金口座を選んでください。');return;}
+    const result=salaryTransactionFromDraft(form,editId?txs.find(tx=>tx.id===editId):null);
     if(result.error){setError(result.error);return;}
     const tx=result.transaction;
     onChange(current=>editId?current.map(item=>item.id===editId?tx:item):[...current,tx]);
@@ -2782,12 +2818,12 @@ function SalaryManager({accounts,txs,onChange,onDelete,addToast,prefs,onPrefs}){
   const salaryName=tx=>tx.salary.kind==='summerBonus'?'夏季賞与':tx.salary.kind==='winterBonus'?'冬季賞与':`${Number(tx.salary.month.slice(5))}月の給与`;
   const bonusKind=Number(todayStr().slice(5,7))<=8?'summerBonus':'winterBonus';
   return h('div',{className:'space-y-4 text-gray-800 dark:text-gray-100'},
-    h(PageHeader,{title:'給与・賞与',note:'支給額を追加すると、入金日と残高予測に反映します'},
+    h(PageHeader,{title:'給与・賞与'},
       !form&&h('button',{type:'button',onClick:()=>add(bonusKind),className:subBtnCls},'＋ 賞与を追加'),
       !form&&h('button',{type:'button',onClick:()=>add('monthly'),className:addBtnCls},'＋ 月給を追加')
     ),
     existingSalaryCount>0&&h('p',{className:'rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 px-4 py-3 text-xs text-amber-800 dark:text-amber-300'},`一般の取引に給与が${existingSalaryCount}件あります。同じ入金をここにも登録すると収入が重複します。`),
-    !salaryAccount&&h('p',{className:'rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 px-4 py-3 text-xs text-amber-800 dark:text-amber-300'},'給与の入金先となる「千葉銀」が見つかりません。先に「口座」タブで追加・確認してください。'),
+    !salaryAccount&&h('p',{className:'rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 px-4 py-3 text-xs text-amber-800 dark:text-amber-300'},'給与の入金先がありません。先に口座を追加してください。'),
     form&&h(editId?'div':React.Fragment,editId?{className:'fixed inset-0 z-[300] flex items-center justify-center bg-black/60 p-3 sm:p-6'}:null,
     h('section',{ref:editId?editDialogRef:undefined,role:editId?'dialog':undefined,'aria-modal':editId?true:undefined,'aria-labelledby':editId?'salary-form-title':undefined,className:editId?cardCls+' w-full max-w-3xl max-h-[calc(100dvh-2rem)] overflow-y-auto p-4 sm:p-5':cardCls+' p-4 sm:p-5'},
       h('div',{className:'flex items-center justify-between gap-3 mb-4'},
@@ -2801,13 +2837,14 @@ function SalaryManager({accounts,txs,onChange,onDelete,addToast,prefs,onPrefs}){
         h('div',null,h('label',{htmlFor:'salary-pay-date',className:labelCls},'指定支給日 *'),h('div',{className:'flex items-center gap-2'},h('input',{id:'salary-pay-date',type:'date',required:true,value:form.payDate,onChange:e=>change('payDate',e.target.value),'aria-describedby':'salary-deposit-date',className:inputCls}),form.payDate!==defaultPayDate&&defaultPayDate&&h('button',{type:'button',onClick:()=>change('payDate',defaultPayDate),className:'shrink-0 rounded-lg border border-emerald-300 dark:border-emerald-700 px-3 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300'},'規定日に戻す')),h('p',{className:'mt-1 text-xs text-gray-500 dark:text-gray-400'},'月給は月末、賞与は15日が初期値です。指定日が土日祝なら前営業日に振り込みます。'),h('p',{id:'salary-deposit-date',role:'status',className:'mt-2 text-sm font-semibold text-emerald-700 dark:text-emerald-300'},depositDate?`振込日: ${fmtDisp(depositDate)}${depositDate!==form.payDate?'（土日祝のため繰上げ）':''}`:'指定支給日を入力してください')),
         form.kind==='monthly'&&!editId&&previousCandidates.length>0&&h('div',{className:'sm:col-span-2 rounded-xl border border-gray-200 dark:border-gray-700 p-3'},
           h('div',{className:'flex flex-wrap items-center gap-2'},
-            h('button',{type:'button',onClick:()=>copyPrevious(form.month,form.copySourceId),className:'rounded-lg border border-emerald-300 dark:border-emerald-700 px-3 py-2 text-sm font-semibold text-emerald-700 dark:text-emerald-300'},`${previousMonth||'前月'}の月給をコピー`),
+            h('button',{type:'button',onClick:()=>copyPrevious(form.month,form.copySourceId),className:'rounded-lg border border-emerald-300 dark:border-emerald-700 px-3 py-2 text-sm font-semibold text-emerald-700 dark:text-emerald-300'},`${previousMonth?Number(previousMonth.slice(5))+'月':'前月'}の月給をコピー`),
             previousCandidates.length>1&&h('select',{value:form.copySourceId||'',onChange:e=>change('copySourceId',e.target.value),'aria-label':'コピー元の給与を選択',className:'rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2 text-sm text-gray-800 dark:text-gray-100'},h('option',{value:''},'コピー元を選択'),previousCandidates.map((tx,index)=>h('option',{key:tx.id,value:tx.id},`${index+1}. ${fmtDisp(tx.startDate)} · ${money(tx.amount)}`)))
           ),
           h('p',{className:'mt-2 text-xs text-gray-500 dark:text-gray-400'},'額面・控除と指定支給日を引き継ぎます。月末払い・翌月払いも保持し、土日祝は前営業日に調整します。保存前に内容を確認してください。'),
           form.copiedFrom&&h('p',{className:'mt-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300'},`${form.copiedFrom}の給与をコピーしました。まだ保存されていません。`)
         ),
-        h('div',null,h('p',{className:labelCls},'入金口座'),h('p',{className:'rounded-xl border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-900 px-3 py-2.5 text-sm font-semibold text-gray-800 dark:text-gray-100'},salaryAccount?'千葉銀（固定）':'千葉銀（未登録）'),editId&&salaryAccount&&form.originalAccountId&&form.originalAccountId!==salaryAccount.id&&h('p',{className:'mt-1 text-xs text-amber-700 dark:text-amber-300'},`現在の入金口座は${accounts.find(account=>account.id===form.originalAccountId)?.name||'別の口座'}です。保存すると千葉銀に変更します。`)),
+        h('div',null,h('label',{htmlFor:'salary-account',className:labelCls},'入金口座 *'),h('select',{id:'salary-account',required:true,value:form.accountId||'',onChange:e=>change('accountId',e.target.value),className:inputCls},!accounts.some(account=>account.id===form.accountId)&&h('option',{value:''},'選択してください'),accounts.map(account=>h('option',{key:account.id,value:account.id},account.name))),
+          editId&&form.originalAccountId&&form.originalAccountId!==form.accountId&&h('p',{className:'mt-1 text-xs text-amber-700 dark:text-amber-300'},`現在の入金口座は${accounts.find(account=>account.id===form.originalAccountId)?.name||'別の口座'}です。保存すると${accounts.find(account=>account.id===form.accountId)?.name||'選んだ口座'}に変更します。`)),
         h('div',null,h('label',{htmlFor:'salary-gross',className:labelCls},'額面（円） *'),h('input',{id:'salary-gross',type:'text',inputMode:'numeric',required:true,value:form.gross,onChange:e=>change('gross',e.target.value),placeholder:'例: 300000',className:inputCls})),
         [['socialInsurance','社保'],['incomeTax','源泉所得税'],['residentTax','住民税'],['otherDeductions','その他控除']].map(([key,label])=>h('div',{key},h('label',{htmlFor:`salary-${key}`,className:labelCls},`${label}（円）`),h('input',{id:`salary-${key}`,type:'text',inputMode:'numeric',value:form[key],onChange:e=>change(key,e.target.value),placeholder:'0',className:inputCls}))),
         h('div',{className:'sm:col-span-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 px-4 py-3 flex items-center justify-between gap-3'},h('span',{className:'text-sm font-medium text-emerald-800 dark:text-emerald-300'},`振込額（額面 − 控除${deductions!==null?` ${money(deductions)}`:''}）`),h('strong',{className:'text-lg tabular-nums text-emerald-700 dark:text-emerald-300'},net!==null&&net>0?money(net):'—')),
@@ -2816,7 +2853,7 @@ function SalaryManager({accounts,txs,onChange,onDelete,addToast,prefs,onPrefs}){
     )),
     h('div',{className:cardCls+' p-4 sm:p-5'},
       h('div',{className:'flex items-center justify-between gap-3 mb-4'},
-        h('div',null,h('h3',{className:'font-semibold text-gray-900 dark:text-gray-100'},`${year}年の登録済み明細`),h('p',{className:'text-xs text-gray-500 dark:text-gray-400'},`${selected.length}件 · 振込合計 ${money(totals.net)}（予定を含む）`)),
+        h('div',null,h('h3',{className:'font-semibold text-gray-900 dark:text-gray-100'},`${year}年の登録済み明細`),h('p',{className:'text-xs text-gray-500 dark:text-gray-400'},`${selected.length}件 · 振込合計 ${money(totals.net)}`,h('span',{className:'inline-block'},'（予定を含む）'))),
         h('div',{className:'flex items-center gap-1'},h('button',{type:'button',onClick:()=>setYear(y=>y-1),'aria-label':'前年の給与',className:'rounded-lg border border-gray-200 dark:border-gray-600 px-3 py-1.5 text-sm text-gray-600 dark:text-gray-300'},'←'),h('button',{type:'button',onClick:()=>setYear(todayD().getFullYear()),className:'whitespace-nowrap rounded-lg border border-gray-200 dark:border-gray-600 px-2 py-1.5 text-xs text-gray-600 dark:text-gray-300'},'今年'),h('button',{type:'button',onClick:()=>setYear(y=>y+1),'aria-label':'翌年の給与',className:'rounded-lg border border-gray-200 dark:border-gray-600 px-3 py-1.5 text-sm text-gray-600 dark:text-gray-300'},'→'))
       ),
       yearSummary.count>0&&h('section',{className:'mb-5 rounded-xl bg-slate-50 dark:bg-gray-900/50 p-4','aria-label':`${year}年の年間合計`},
@@ -2848,7 +2885,7 @@ function SalaryManager({accounts,txs,onChange,onDelete,addToast,prefs,onPrefs}){
         ),
         bulkCopy?.sourceId===tx.id&&bulkPlan&&h('form',{ref:bulkPanelRef,onSubmit:saveBulkCopy,className:'mt-4 scroll-mt-20 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/60 dark:bg-emerald-950/20 p-4'},
           h('h4',{className:'font-semibold text-gray-900 dark:text-gray-100'},`${Number(tx.salary.month.slice(5))}月の月給をまとめてコピー`),
-          h('p',{className:'mt-1 text-xs text-gray-600 dark:text-gray-300'},'額面・控除と指定支給日を各月へ引き継ぎます。入金口座は千葉銀、土日祝は前営業日に調整します。'),
+          h('p',{className:'mt-1 text-xs text-gray-600 dark:text-gray-300'},`額面・控除と指定支給日を各月へ引き継ぎます。入金口座は${accountFor(tx.accountId)?.name||'未設定'}、土日祝は前営業日に調整します。`),
           h('div',{className:'mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3'},
             h('div',null,h('label',{htmlFor:'salary-copy-start',className:labelCls},'開始月'),h('input',{id:'salary-copy-start',type:'month',required:true,value:bulkCopy.startMonth,onChange:e=>setBulkCopy(current=>({...current,startMonth:e.target.value,error:''})),className:inputCls})),
             h('div',null,h('label',{htmlFor:'salary-copy-end',className:labelCls},'終了月'),h('input',{id:'salary-copy-end',type:'month',required:true,value:bulkCopy.endMonth,onChange:e=>setBulkCopy(current=>({...current,endMonth:e.target.value,error:''})),className:inputCls}))
@@ -2874,7 +2911,7 @@ function SalaryManager({accounts,txs,onChange,onDelete,addToast,prefs,onPrefs}){
             columns.map(([key,label])=>h('th',{key,scope:'col',className:'px-3 py-2 text-right font-semibold whitespace-nowrap'},label))
           )),
           h('tbody',{className:'divide-y divide-gray-100 dark:divide-gray-700'},annualRows.map(row=>h('tr',{key:row.key,className:'hover:bg-gray-50 dark:hover:bg-gray-900/40'},
-            h('th',{scope:'row',className:'sticky left-0 bg-white dark:bg-gray-800 px-3 py-2 text-left font-medium whitespace-nowrap text-gray-800 dark:text-gray-100'},row.label,row.items.length>1&&h('span',{className:'ml-1 text-[10px] text-gray-400 dark:text-gray-400'},`×${row.items.length}`)),
+            h('th',{scope:'row',className:'sticky left-0 bg-white dark:bg-gray-800 px-3 py-2 text-left font-medium whitespace-nowrap text-gray-800 dark:text-gray-100'},row.label,row.items.length>1&&h('span',{className:'ml-1 text-[10px] text-gray-500 dark:text-gray-400'},`×${row.items.length}`)),
             columns.map(([key])=>h('td',{key,className:`px-3 py-2 text-right whitespace-nowrap ${key==='net'?'font-semibold text-emerald-700 dark:text-emerald-300':'text-gray-700 dark:text-gray-200'}`},row.items.length?amountText(row[key]):'—'))
           ))),
           h('tfoot',{className:'bg-indigo-50 dark:bg-indigo-950/40 font-bold'},h('tr',null,
@@ -3072,13 +3109,13 @@ function TxManager({ accounts, txs, onChange, onDelete, addToast, withUndo=(mess
           h('div',null,
             h('h3',{id:'tx-form-title',className:'text-lg font-semibold text-gray-800 dark:text-gray-100'},editingTx?`「${editingTx.label}」を編集`:'取引を追加'),
             h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mt-1'},editingTx?'変更する項目を修正して保存してください':'金額・口座・日付を入力。定期取引もここで設定できます'),
-            err?h('p',{role:'alert',className:'text-sm font-medium text-red-600 dark:text-red-400 mt-2'},err)
+            err?h('p',{role:'alert',className:'text-sm font-medium text-red-700 dark:text-red-400 mt-2'},err)
               :notice&&h('p',{role:'status',className:'text-sm font-medium text-emerald-700 dark:text-emerald-300 mt-2'},notice)
           ),
-          h('button',{onClick:cancel,'aria-label':'取引フォームを閉じる',className:'w-8 h-8 flex items-center justify-center rounded-full text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 text-xl leading-none'},'✕')
+          h('button',{onClick:cancel,'aria-label':'取引フォームを閉じる',className:'w-8 h-8 flex items-center justify-center rounded-full text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 text-xl leading-none'},'✕')
         ),
         h('div',{className:'overflow-y-auto p-5'},
-          accounts.length===0&&h('p',{className:'text-amber-600 dark:text-amber-400 text-sm mb-3'},'先に「口座管理」タブで口座を追加してください'),
+          accounts.length===0&&h('p',{className:'text-amber-700 dark:text-amber-400 text-sm mb-3'},'先に「口座管理」タブで口座を追加してください'),
           h('form',{onSubmit:submit,className:'grid grid-cols-1 sm:grid-cols-2 gap-4'},
         templates.length>0&&h('div',{className:'sm:col-span-2'},quickTemplateRow('tx-templates',templates,pickTemplate)),
         h('div',{className:'sm:col-span-2'},
@@ -3102,7 +3139,7 @@ function TxManager({ accounts, txs, onChange, onDelete, addToast, withUndo=(mess
               h('span',{className:'flex-1 text-sm font-medium text-gray-800 dark:text-gray-200 truncate'},tx.label),
               h('span',{className:`text-xs px-1.5 py-0.5 rounded font-medium ${tx.type==='income'?'bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400':tx.type==='transfer'?'bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-400':'bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-400'}`},
                 tx.type==='income'?'収入':tx.type==='transfer'?'振替':'支出'),
-              h('span',{className:'text-xs text-gray-400 dark:text-gray-500 tabular-nums'},`¥${currentAmount(tx).toLocaleString()}`)
+              h('span',{className:'text-xs text-gray-500 dark:text-gray-400 tabular-nums'},`¥${currentAmount(tx).toLocaleString()}`)
             ))
           )
         ),
@@ -3112,7 +3149,7 @@ function TxManager({ accounts, txs, onChange, onDelete, addToast, withUndo=(mess
             onChange:e=>sf('amount',e.target.value),
             onBlur:e=>{ const p=parseJpAmt(e.target.value); if(p!==null) sf('amount',String(p)); }
           }),
-          (()=>{ const p=parseJpAmt(form.amount); return p!==null&&String(p)!==form.amount&&h('p',{className:'text-xs text-indigo-500 dark:text-indigo-400 mt-1'},`→ ¥${p.toLocaleString()}`); })(),
+          (()=>{ const p=parseJpAmt(form.amount); return p!==null&&String(p)!==form.amount&&h('p',{className:'text-xs text-indigo-600 dark:text-indigo-400 mt-1'},`→ ¥${p.toLocaleString()}`); })(),
           amountChangeNote('tx-amount-all',editingTx,form,fixPast,setFixPast)
         ),
         form.type==='transfer'
@@ -3183,9 +3220,9 @@ function TxManager({ accounts, txs, onChange, onDelete, addToast, withUndo=(mess
               h('input',{type:'month',value:overrideMonth,onChange:e=>setOverrideMonth(e.target.value),className:'rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-2 py-1 text-sm text-gray-800 dark:text-gray-100','aria-label':'確定額の対象月'}),
               h('button',{type:'button',disabled:!overrideMonth,onClick:()=>setOverrideMonth(fmt(addMonths(parseISO(`${overrideMonth}-01`),1)).slice(0,7)),className:'rounded-lg border border-amber-200 dark:border-amber-800 px-2 py-1 text-sm text-amber-700 dark:text-amber-300 disabled:opacity-40','aria-label':'次の月'},'→')
             ),
-            occs.length===0&&h('p',{className:'text-xs text-gray-400 dark:text-gray-500 italic'},'この月に予定はありません。対象月や開始日を確認してください。'),
+            occs.length===0&&h('p',{className:'text-xs text-gray-500 dark:text-gray-400 italic'},'この月に予定はありません。対象月や開始日を確認してください。'),
             occs.length>0&&h('div',{className:'space-y-1 max-h-52 overflow-x-auto overflow-y-auto pr-0.5'},
-              h('div',{className:'grid text-xs text-gray-400 dark:text-gray-500 px-2 pb-1',style:{gridTemplateColumns:'7rem 1fr 7.5rem 3rem'}},
+              h('div',{className:'grid text-xs text-gray-500 dark:text-gray-400 px-2 pb-1',style:{gridTemplateColumns:'7rem 1fr 7.5rem 3rem'}},
                 h('span',null,'日付'),h('span',{className:'text-right'},'概算'),h('span',{className:'text-right'},'確定金額'),h('span',null)
               ),
               occs.map(ds=>{
@@ -3193,7 +3230,7 @@ function TxManager({ accounts, txs, onChange, onDelete, addToast, withUndo=(mess
                 const confirmed=ov!==undefined;
                 return h('div',{key:ds,className:`grid items-center gap-1 rounded-lg px-2 py-1.5 text-sm ${confirmed?'bg-amber-100 dark:bg-amber-900/30 border border-amber-300 dark:border-amber-700/50':'bg-white dark:bg-gray-700/80'}`,style:{gridTemplateColumns:'7rem 1fr 7.5rem 3rem'}},
                   h('span',{className:'text-xs font-medium text-gray-700 dark:text-gray-200'},fmtDisp(ds)),
-                  h('span',{className:'text-xs text-gray-400 dark:text-gray-500 text-right'},`¥${plannedAmount(preview,ds).toLocaleString()}`),
+                  h('span',{className:'text-xs text-gray-500 dark:text-gray-400 text-right'},`¥${plannedAmount(preview,ds).toLocaleString()}`),
                   h('input',{type:'number',min:'1',placeholder:'概算のまま',value:ov!==undefined?ov:'',
                     onChange:e=>{
                       const val=e.target.value;
@@ -3203,7 +3240,7 @@ function TxManager({ accounts, txs, onChange, onDelete, addToast, withUndo=(mess
                       sf('overrides',next);
                     },
                     className:`text-right text-xs rounded px-2 py-1 w-full border focus:outline-none focus:ring-1 focus:ring-amber-400 ${confirmed?'border-amber-400 dark:border-amber-600 bg-white dark:bg-gray-700 text-amber-700 dark:text-amber-300 font-semibold':'border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-400'}`}),
-                  confirmed?h('span',{className:'text-xs text-amber-600 dark:text-amber-400 font-medium text-center'},'確定'):h('span',{className:'text-xs text-gray-300 dark:text-gray-600 text-center'},'概算')
+                  confirmed?h('span',{className:'text-xs text-amber-700 dark:text-amber-400 font-medium text-center'},'確定'):h('span',{className:'text-xs text-gray-500 dark:text-gray-400 text-center'},'概算')
                 );
               })
             )
@@ -3224,15 +3261,15 @@ function TxManager({ accounts, txs, onChange, onDelete, addToast, withUndo=(mess
       h('button',{type:'button',onClick:()=>openAddForm(listView?{recurring:true}:{}),className:addBtnCls},'＋ 取引を追加',shortcutHint('border-slate-600 text-slate-300 dark:border-slate-300 dark:text-slate-500'))
     ),
 !listView&&h('div',{className:'grid grid-cols-2 lg:grid-cols-4 gap-3'},
-  h('div',{className:cardCls+' p-4'},h('p',{className:'text-xs text-gray-400 mb-1'},'定期取引'),h('p',{className:'text-2xl font-bold text-indigo-600 dark:text-indigo-400'},`${recurringStats.count}件`),h('p',{className:'text-xs text-gray-400 mt-1'},'登録中')),
-  h('div',{className:cardCls+' p-4'},h('p',{className:'text-xs text-gray-400 mb-1'},'毎月の収入'),h('p',{className:'text-xl font-bold text-emerald-600'},`+¥${Math.round(recurringStats.income+salaryMonthly).toLocaleString()}`),h('p',{className:'text-xs text-gray-400 mt-1'},salaryMonthly>0?`定期分の概算（うち月給 ¥${Math.round(salaryMonthly).toLocaleString()}）`:'定期分の概算')),
-  h('div',{className:cardCls+' p-4'},h('p',{className:'text-xs text-gray-400 mb-1'},'毎月の支出'),h('p',{className:'text-xl font-bold text-rose-500'},`-¥${Math.round(recurringStats.expense+repaymentMonthly).toLocaleString()}`),h('p',{className:'text-xs text-gray-400 mt-1'},repaymentMonthly>0?`定期分の概算（うち借入返済 ¥${Math.round(repaymentMonthly).toLocaleString()}）`:'定期分の概算')),
-  h('div',{className:cardCls+' p-4'},h('p',{className:'text-xs text-gray-400 mb-1'},'次回の定期取引'),recurringStats.upcoming[0]?h('p',{className:'text-sm font-bold text-gray-800 dark:text-gray-100 truncate'},recurringStats.upcoming[0].tx.label):h('p',{className:'text-sm font-bold text-gray-400'},'予定なし'),h('p',{className:'text-xs text-gray-400 mt-1'},recurringStats.upcoming[0]?fmtDisp(recurringStats.upcoming[0].date):'終了済み'))
+  h('div',{className:cardCls+' p-4'},h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mb-1'},'定期取引'),h('p',{className:'text-2xl font-bold text-indigo-600 dark:text-indigo-400'},`${recurringStats.count}件`),h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mt-1'},'登録中')),
+  h('div',{className:cardCls+' p-4'},h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mb-1'},'毎月の収入'),h('p',{className:'text-xl font-bold text-emerald-700 dark:text-emerald-400'},`+¥${Math.round(recurringStats.income+salaryMonthly).toLocaleString()}`),h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mt-1'},salaryMonthly>0?`定期分の概算（うち月給 ¥${Math.round(salaryMonthly).toLocaleString()}）`:'定期分の概算')),
+  h('div',{className:cardCls+' p-4'},h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mb-1'},'毎月の支出'),h('p',{className:'text-xl font-bold text-rose-600 dark:text-rose-400'},`-¥${Math.round(recurringStats.expense+repaymentMonthly).toLocaleString()}`),h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mt-1'},repaymentMonthly>0?`定期分の概算（うち借入返済 ¥${Math.round(repaymentMonthly).toLocaleString()}）`:'定期分の概算')),
+  h('div',{className:cardCls+' p-4'},h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mb-1'},'次回の定期取引'),recurringStats.upcoming[0]?h('p',{className:'text-sm font-bold text-gray-800 dark:text-gray-100 truncate'},recurringStats.upcoming[0].tx.label):h('p',{className:'text-sm font-bold text-gray-500 dark:text-gray-400'},'予定なし'),h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mt-1'},recurringStats.upcoming[0]?fmtDisp(recurringStats.upcoming[0].date):'終了済み'))
 ),
     h('div',{className:cardCls+' overflow-hidden'},
       h('div',{className:'px-4 py-3 border-b border-gray-100 dark:border-gray-700 flex flex-wrap items-center gap-2'},
         h('div',{className:'relative flex-1 min-w-36'},
-          h('svg',{className:'absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400',fill:'none',stroke:'currentColor',viewBox:'0 0 24 24'},
+          h('svg',{className:'absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-500 dark:text-gray-400',fill:'none',stroke:'currentColor',viewBox:'0 0 24 24'},
             h('path',{strokeLinecap:'round',strokeLinejoin:'round',strokeWidth:2,d:'M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z'})),
           h('input',{className:'w-full border border-gray-200 dark:border-gray-600 rounded-lg pl-8 pr-3 py-1.5 text-xs bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100 placeholder-gray-400 focus:outline-none focus:ring-1 focus:ring-indigo-400',
             placeholder:'取引名を検索…',value:searchText,onChange:e=>setSearchText(e.target.value)})
@@ -3245,12 +3282,12 @@ function TxManager({ accounts, txs, onChange, onDelete, addToast, withUndo=(mess
           h('option',{value:'transfer'},'振替')
         ),
         h('div',{className:'flex items-center gap-0.5 rounded-lg bg-gray-100 dark:bg-gray-700 p-0.5'},
-          [['all','すべて'],['recurring','定期'],['single','単発']].map(([value,label])=>h('button',{key:value,onClick:()=>setFilterRecurring(value),className:`px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${filterRecurring===value?'bg-white dark:bg-gray-600 text-indigo-600 dark:text-indigo-300 shadow-sm':'text-gray-500 dark:text-gray-300 hover:text-gray-800 dark:hover:text-white'}`},label))
+          [['all','すべて'],['recurring','定期'],['single','単発']].map(([value,label])=>h('button',{key:value,onClick:()=>setFilterRecurring(value),className:`px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${filterRecurring===value?'bg-white dark:bg-gray-600 text-indigo-600 dark:text-indigo-200 shadow-sm':'text-gray-600 dark:text-gray-300 hover:text-gray-800 dark:hover:text-white'}`},label))
         ),
         (searchText||filterType!=='all')&&h('button',{onClick:()=>{setSearchText('');setFilterType('all');},
           className:'text-xs text-indigo-600 dark:text-indigo-400 hover:underline whitespace-nowrap'},'リセット'),
         h('div',{className:'ml-auto flex items-center gap-3'},
-          (searchText||filterType!=='all')&&h('span',{className:'text-xs text-gray-400 dark:text-gray-500'},`${filteredTxs.length}/${txs.length}件`),
+          (searchText||filterType!=='all')&&h('span',{className:'text-xs text-gray-500 dark:text-gray-400'},`${filteredTxs.length}/${txs.length}件`),
           h('button',{
             onClick:()=>downloadTxCsv(sortedTxs,accounts),
             disabled:filteredTxs.length===0,
@@ -3265,16 +3302,16 @@ function TxManager({ accounts, txs, onChange, onDelete, addToast, withUndo=(mess
         onSave:(updated,message)=>withUndo(message,()=>onChange(current=>current.map(tx=>tx.id===updated.id?updated:tx)),'recurring'),
         onEdit:startEdit,onRemove:onDelete,onOccurrence:(tx,date)=>setAmountTarget({txId:tx.id,date}),onAdd:type=>openAddForm({type,recurring:true})}),
       !listView&&h('div',{className:'md:hidden divide-y divide-gray-100 dark:divide-gray-700'},
-        filteredTxs.length===0&&h('p',{className:'text-center py-10 text-sm text-gray-400'},txs.length===0?'取引がまだ登録されていません':'条件に一致する取引がありません'),
+        filteredTxs.length===0&&h('p',{className:'text-center py-10 text-sm text-gray-500 dark:text-gray-400'},txs.length===0?'取引がまだ登録されていません':'条件に一致する取引がありません'),
         sortedTxs.map(tx=>{
           const acc=accMap2[tx.accountId];
           const accountLabel=tx.type==='transfer'?`${accMap2[tx.fromAccountId]?.name||'—'} → ${accMap2[tx.toAccountId]?.name||'—'}`:(acc?.name||'—');
           const nextDate=tx.recurring?getOccurrences(tx,1)[0]:'';
           return h('article',{key:tx.id,className:'p-4'},
             h('div',{className:'flex items-start justify-between gap-2 flex-wrap'},
-              h('div',{className:'min-w-0'},h('p',{className:'font-semibold text-gray-800 dark:text-gray-100 truncate'},tx.label),h('p',{className:'text-xs text-gray-400 mt-1'},`${accountLabel}・${tx.recurring?(FREQS[tx.frequency]||'定期'):'単発'}・${fmtDisp(tx.startDate)}`)),
-              amountButton(tx.label,`${tx.type==='income'?'+':tx.type==='transfer'?'':'-'}¥${currentAmount(tx).toLocaleString()}`,()=>editAmount(tx,nextDate),`font-bold whitespace-nowrap ${tx.type==='income'?'text-emerald-600':tx.type==='transfer'?'text-purple-600':'text-rose-500'}`),
-              tx.recurring&&h('p',{className:'text-[11px] text-indigo-500 dark:text-indigo-400 whitespace-nowrap'},nextDate?`次回 ${fmtDisp(nextDate)}${nextAmountText(tx,nextDate)}`:'終了済み')
+              h('div',{className:'min-w-0'},h('p',{className:'font-semibold text-gray-800 dark:text-gray-100 truncate'},tx.label),h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mt-1'},`${accountLabel}・${tx.recurring?(FREQS[tx.frequency]||'定期'):'単発'}・${fmtDisp(tx.startDate)}`)),
+              amountButton(tx.label,`${tx.type==='income'?'+':tx.type==='transfer'?'':'-'}¥${currentAmount(tx).toLocaleString()}`,()=>editAmount(tx,nextDate),`font-bold whitespace-nowrap ${tx.type==='income'?'text-emerald-700 dark:text-emerald-400':tx.type==='transfer'?'text-purple-600':'text-rose-600 dark:text-rose-400'}`),
+              tx.recurring&&h('p',{className:'text-[11px] text-indigo-600 dark:text-indigo-400 whitespace-nowrap'},nextDate?`次回 ${fmtDisp(nextDate)}${nextAmountText(tx,nextDate)}`:'終了済み')
             ),
             h('div',{className:'flex flex-wrap items-center justify-between gap-2 mt-3'},
               h('span',{className:'text-xs px-2 py-0.5 bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-300 rounded-full'},tx.type==='income'?'収入':tx.type==='transfer'?'振替':tx.category||'支出'),
@@ -3294,20 +3331,20 @@ function TxManager({ accounts, txs, onChange, onDelete, addToast, withUndo=(mess
             )
           ),
           h('tbody',{className:'divide-y divide-gray-100 dark:divide-gray-700'},
-            filteredTxs.length===0&&h('tr',null,h('td',{colSpan:7,className:'text-center py-10 text-gray-400 dark:text-gray-500'},txs.length===0?'取引がまだ登録されていません':'条件に一致する取引がありません')),
+            filteredTxs.length===0&&h('tr',null,h('td',{colSpan:7,className:'text-center py-10 text-gray-500 dark:text-gray-400'},txs.length===0?'取引がまだ登録されていません':'条件に一致する取引がありません')),
             sortedTxs.map(tx=>{
               const acc=accMap2[tx.accountId];
               const nextDate=tx.recurring?getOccurrences(tx,1)[0]:'';
               return h('tr',{key:tx.id,className:'hover:bg-gray-50 dark:hover:bg-gray-700/40 transition-colors'},
                 h('td',{className:'px-4 py-3 font-medium text-gray-800 dark:text-gray-200'},
                   tx.label,
-                  Object.keys(tx.overrides||{}).length>0&&h('span',{className:'ml-1.5 text-xs bg-amber-100 dark:bg-amber-900/40 text-amber-600 dark:text-amber-400 rounded px-1 py-0.5'},`📌${Object.keys(tx.overrides).length}件`)
+                  Object.keys(tx.overrides||{}).length>0&&h('span',{className:'ml-1.5 text-xs bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-400 rounded px-1 py-0.5'},`📌${Object.keys(tx.overrides).length}件`)
                 ),
                 h('td',{className:'px-4 py-3'},
                   h('span',{className:`px-2 py-0.5 rounded-full text-xs font-medium ${tx.type==='income'?'bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400':tx.type==='transfer'?'bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-400':'bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-400'}`},
                     tx.type==='income'?'収入':tx.type==='transfer'?'振替':'支出')
                 ),
-                h('td',{className:`px-4 py-3 text-right font-semibold ${tx.type==='income'?'text-emerald-600 dark:text-emerald-400':tx.type==='transfer'?'text-purple-600 dark:text-purple-400':'text-red-600 dark:text-red-400'}`},
+                h('td',{className:`px-4 py-3 text-right font-semibold ${tx.type==='income'?'text-emerald-700 dark:text-emerald-400':tx.type==='transfer'?'text-purple-600 dark:text-purple-400':'text-red-700 dark:text-red-400'}`},
                   amountButton(tx.label,`${tx.type==='income'?'+':tx.type==='transfer'?'':'-'}¥${currentAmount(tx).toLocaleString()}`,()=>editAmount(tx,nextDate))),
                 h('td',{className:'px-4 py-3 text-gray-600 dark:text-gray-400'},
                   tx.type==='transfer'
@@ -3315,7 +3352,7 @@ function TxManager({ accounts, txs, onChange, onDelete, addToast, withUndo=(mess
                         accMap2[tx.fromAccountId]&&h('span',{className:'flex items-center gap-1'},
                           h('span',{className:'w-2 h-2 rounded-full',style:{backgroundColor:accMap2[tx.fromAccountId].color}}),
                           accMap2[tx.fromAccountId].name),
-                        h('span',{className:'text-gray-400 mx-0.5'},'→'),
+                        h('span',{className:'text-gray-500 dark:text-gray-400 mx-0.5'},'→'),
                         accMap2[tx.toAccountId]&&h('span',{className:'flex items-center gap-1'},
                           h('span',{className:'w-2 h-2 rounded-full',style:{backgroundColor:accMap2[tx.toAccountId].color}}),
                           accMap2[tx.toAccountId].name))
@@ -3323,10 +3360,10 @@ function TxManager({ accounts, txs, onChange, onDelete, addToast, withUndo=(mess
                         h('span',{className:'w-2 h-2 rounded-full',style:{backgroundColor:acc.color}}),acc.name):'—'),
                 h('td',{className:'px-4 py-3 text-gray-500 dark:text-gray-400'},
                   tx.recurring?FREQS[tx.frequency]:'単発',
-                  (tx.adjustBizDay==='prev'||tx.adjustBizDay===true)&&h('span',{className:'ml-1 text-xs text-indigo-500 dark:text-indigo-400 font-medium'},'(前営)'),
-                  tx.adjustBizDay==='next'&&h('span',{className:'ml-1 text-xs text-violet-500 dark:text-violet-400 font-medium'},'(翌営)')
+                  (tx.adjustBizDay==='prev'||tx.adjustBizDay===true)&&h('span',{className:'ml-1 text-xs text-indigo-600 dark:text-indigo-400 font-medium'},'(前営)'),
+                  tx.adjustBizDay==='next'&&h('span',{className:'ml-1 text-xs text-violet-700 dark:text-violet-400 font-medium'},'(翌営)')
                 ),
-                h('td',{className:'px-4 py-3 text-gray-500 dark:text-gray-400 text-xs'},tx.recurring?h('div',null,h('p',{className:nextDate?'text-gray-700 dark:text-gray-200':'text-gray-400'},nextDate?`${fmtDisp(nextDate)}${nextAmountText(tx,nextDate)}`:'終了済み'),h('p',{className:'text-[11px] text-gray-400 mt-0.5'},tx.endDate?'〜 '+fmtDisp(tx.endDate):'終了日なし')):fmtDisp(tx.startDate)),
+                h('td',{className:'px-4 py-3 text-gray-500 dark:text-gray-400 text-xs'},tx.recurring?h('div',null,h('p',{className:nextDate?'text-gray-700 dark:text-gray-200':'text-gray-500 dark:text-gray-400'},nextDate?`${fmtDisp(nextDate)}${nextAmountText(tx,nextDate)}`:'終了済み'),h('p',{className:'text-[11px] text-gray-500 dark:text-gray-400 mt-0.5'},tx.endDate?'〜 '+fmtDisp(tx.endDate):'終了日なし')):fmtDisp(tx.startDate)),
                 h('td',{className:'px-4 py-3'},
                   h('div',{className:'flex gap-1.5 justify-end'},
                     h('button',{type:'button',onClick:()=>startEdit(tx),className:rowEditCls},'編集'),
@@ -3563,7 +3600,7 @@ function BalanceTable({ accounts, fData, txEventMap, onCellClick, onSkip, onEdit
         h('div',{className:'flex gap-0.5 rounded-lg bg-gray-100 dark:bg-gray-900 p-0.5',role:'group','aria-label':'残高表の表示単位'},
           [['daily','日次','すべての日を表示'],['changes','変動日','残高が変わる日と予定がある日だけを表示'],['weekly','週次','週ごとに表示'],['monthly','月次','月ごとに表示']].map(([v,l,title])=>
             h('button',{key:v,title,onClick:()=>{setViewMode(v);localSet(LS_BALANCE_VIEW,v);if(v!=='daily')setMoveMode(false);setTip(null);},'aria-pressed':viewMode===v,
-              className:`px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap transition-colors ${viewMode===v?'bg-white dark:bg-gray-700 text-gray-900 dark:text-white shadow-sm':'text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white'}`
+              className:`px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap transition-colors ${viewMode===v?'bg-white dark:bg-gray-700 text-gray-900 dark:text-white shadow-sm':'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white'}`
             },l)
           )
         ),
@@ -3587,7 +3624,7 @@ function BalanceTable({ accounts, fData, txEventMap, onCellClick, onSkip, onEdit
       ),
       h('div',{className:'flex flex-wrap gap-2'},accounts.map(a=>{
         const visible=!hiddenAccIds||!hiddenAccIds.has(a.id);
-        return h('button',{key:a.id,type:'button',onClick:()=>onToggleAcc(a.id),'aria-pressed':visible,className:`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${visible?'border-indigo-300 bg-white text-gray-800 dark:border-indigo-700 dark:bg-gray-800 dark:text-gray-100':'border-gray-200 bg-gray-100 text-gray-400 line-through dark:border-gray-700 dark:bg-gray-800/50 dark:text-gray-500'}`},
+        return h('button',{key:a.id,type:'button',onClick:()=>onToggleAcc(a.id),'aria-pressed':visible,className:`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${visible?'border-indigo-300 bg-white text-gray-800 dark:border-indigo-700 dark:bg-gray-800 dark:text-gray-100':'border-gray-200 bg-gray-100 text-gray-500 line-through dark:border-gray-700 dark:bg-gray-800/50 dark:text-gray-400'}`},
           h('span',{className:'w-2 h-2 rounded-full flex-shrink-0',style:{backgroundColor:a.color}}),a.name
         );
       }))
@@ -3616,7 +3653,7 @@ function BalanceTable({ accounts, fData, txEventMap, onCellClick, onSkip, onEdit
                   h('span',{className:'w-2.5 h-2.5 rounded-full flex-shrink-0',style:{backgroundColor:a.color}}),
                   h('span',{className:'font-semibold text-gray-800 dark:text-gray-100 truncate max-w-[108px] sm:max-w-none',title:a.name},a.name),
                   a.bankName&&h('span',{className:'text-xs text-gray-500 dark:text-gray-400 ml-1 hidden lg:inline'},a.bankName),
-                  hasNeg&&h('span',{className:'text-xs text-red-500 ml-1',title:'マイナス残高あり'},'⚠️')
+                  hasNeg&&h('span',{className:'text-xs text-red-700 dark:text-red-400 ml-1',title:'マイナス残高あり'},'⚠️')
                 )
               ),
               cols.map((col,ci)=>{
@@ -3657,8 +3694,8 @@ function BalanceTable({ accounts, fData, txEventMap, onCellClick, onSkip, onEdit
                     }:{}),
                     className:`block w-full px-3 py-2 text-right group${onCellClick?' cursor-pointer hover:bg-indigo-100 dark:hover:bg-indigo-900/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-500 focus-visible:-outline-offset-2':''}`
                   },
-                    h('span',{className:`font-semibold ${neg?'text-red-600 dark:text-red-400':'text-gray-800 dark:text-gray-200'}`},`${neg?'-':''}¥${fmtYen(val)}`),
-                    ci>0&&diff!==0&&h('span',{className:`block text-xs ${diff>=0?'text-emerald-500 dark:text-emerald-400':'text-red-400'}`},
+                    h('span',{className:`font-semibold ${neg?'text-red-700 dark:text-red-400':'text-gray-800 dark:text-gray-200'}`},`${neg?'-':''}¥${fmtYen(val)}`),
+                    ci>0&&diff!==0&&h('span',{className:`block text-xs ${diff>=0?'text-emerald-700 dark:text-emerald-400':'text-red-700 dark:text-red-400'}`},
                       `${diff>=0?'+':'-'}${fmtYen(diff)}`),
                     // 予定がある日は名前を1行で示す。押すと内訳が開く。
                     evs?.length>0&&h('span',{className:'mt-1 ml-auto flex max-w-[130px] justify-end text-[11px] leading-tight text-indigo-600 dark:text-indigo-300'},h('span',{className:'truncate'},evs[0].label),evs.length>1&&h('span',{className:'ml-1 flex-shrink-0'},` ほか${evs.length-1}件`))
@@ -3695,7 +3732,7 @@ function BalanceTable({ accounts, fData, txEventMap, onCellClick, onSkip, onEdit
                     onDragEnd:()=>{dragRef.current=null;setDropDate(null);},
                     className:'flex items-center gap-1 rounded-md border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-900/40 px-2 py-1 cursor-grab active:cursor-grabbing text-left hover:border-indigo-300 dark:hover:border-indigo-600',
                     title:`${item.label}を別の日へドラッグ`
-                  },h('span',{'aria-hidden':true,className:'text-gray-400'},'⠿'),h('span',{className:'min-w-0 flex-1 text-[11px] text-gray-600 dark:text-gray-300 max-w-[120px] truncate'},item.label),h('button',{type:'button','aria-label':`${item.label}の予定日を移動`,onClick:e=>{e.stopPropagation();setMoveError('');setMoveTarget({...item,toDate:item.date});},className:'rounded px-1.5 py-1 text-[10px] font-medium text-gray-500 dark:text-gray-400 hover:text-indigo-600 dark:hover:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900'},'日付'))))
+                  },h('span',{'aria-hidden':true,className:'text-gray-500 dark:text-gray-400'},'⠿'),h('span',{className:'min-w-0 flex-1 text-[11px] text-gray-600 dark:text-gray-300 max-w-[120px] truncate'},item.label),h('button',{type:'button','aria-label':`${item.label}の予定日を移動`,onClick:e=>{e.stopPropagation();setMoveError('');setMoveTarget({...item,toDate:item.date});},className:'rounded px-1.5 py-1 text-[10px] font-medium text-gray-500 dark:text-gray-400 hover:text-indigo-600 dark:hover:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900'},'日付'))))
                 );
               })
             );
@@ -3715,7 +3752,7 @@ function BalanceTable({ accounts, fData, txEventMap, onCellClick, onSkip, onEdit
               const neg=val<0;
               return h('td',{key:col.date,className:`px-3 py-3 align-top text-right whitespace-nowrap tabular-nums ${neg?'bg-red-100 dark:bg-red-950/20':col.date===todayStr()?'bg-indigo-100 dark:bg-indigo-900/40':'bg-indigo-50 dark:bg-indigo-950/20'}`},
                 h('span',{className:`${neg?'text-red-700 dark:text-red-400':'text-indigo-700 dark:text-indigo-300'}`},`${neg?'-':''}¥${fmtYen(val)}`),
-                ci>0&&diff!==0&&h('span',{className:`block text-xs ${diff>=0?'text-emerald-600 dark:text-emerald-400':'text-red-500 dark:text-red-400'}`},
+                ci>0&&diff!==0&&h('span',{className:`block text-xs ${diff>=0?'text-emerald-700 dark:text-emerald-400':'text-red-700 dark:text-red-400'}`},
                   `${diff>=0?'+':'-'}${fmtYen(diff)}`)
               );
             })
@@ -3727,9 +3764,9 @@ function BalanceTable({ accounts, fData, txEventMap, onCellClick, onSkip, onEdit
       style:{position:'fixed',left:Math.min(tip.x+12,window.innerWidth-250),top:Math.min(tip.y+16,window.innerHeight-60-tip.items.length*22),zIndex:9999},
       className:'pointer-events-none w-60 rounded-lg bg-gray-900 px-3 py-2 text-xs text-white shadow-xl'
     },
-      h('p',{className:'mb-1 border-b border-gray-700 pb-1 text-[11px] text-gray-300'},tipDates),
-      tip.items.map((it,i)=>h('p',{key:i,className:'flex justify-between gap-3 py-0.5'},h('span',{className:'min-w-0 truncate'},tipLabel(it)),h('span',{className:`whitespace-nowrap font-medium tabular-nums ${it.amt>=0?'text-emerald-400':'text-rose-300'}`},tipAmount(it)))),
-      h('p',{className:'mt-1 text-[11px] text-gray-300'},'押すと直せます')
+      h('p',{className:'mb-1 border-b border-gray-700 pb-1 text-[11px] text-gray-500 dark:text-gray-400'},tipDates),
+      tip.items.map((it,i)=>h('p',{key:i,className:'flex justify-between gap-3 py-0.5'},h('span',{className:'min-w-0 truncate'},tipLabel(it)),h('span',{className:`whitespace-nowrap font-medium tabular-nums ${it.amt>=0?'text-emerald-700 dark:text-emerald-400':'text-rose-300'}`},tipAmount(it)))),
+      h('p',{className:'mt-1 text-[11px] text-gray-500 dark:text-gray-400'},'押すと直せます')
     ),
     tip&&!tip.hover&&h('div',{className:'fixed inset-0 z-[200] bg-black/10',onClick:closeTip}),
     tip&&!tip.hover&&h('div',{role:'dialog','aria-label':`${tipDates} ${accounts.find(a=>a.id===tip.accountId)?.name||''}の予定`,
@@ -3740,14 +3777,14 @@ function BalanceTable({ accounts, fData, txEventMap, onCellClick, onSkip, onEdit
         h('div',null,
           h('p',{className:'text-sm font-semibold text-gray-900 dark:text-gray-100'},`${tipDates}　${accounts.find(a=>a.id===tip.accountId)?.name||''}`),
           h('p',{className:'mt-0.5 text-xs text-gray-500 dark:text-gray-400 tabular-nums'},`残高 ${tip.balance<0?'-':''}¥${fmtYen(tip.balance)}`)),
-        h('button',{type:'button',onClick:closeTip,'aria-label':'閉じる',className:'-mr-1 -mt-1 rounded-full px-2 py-1 text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 hover:text-gray-700 dark:hover:text-white'},'✕')
+        h('button',{type:'button',onClick:closeTip,'aria-label':'閉じる',className:'-mr-1 -mt-1 rounded-full px-2 py-1 text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 hover:text-gray-700 dark:hover:text-white'},'✕')
       ),
       h('ul',{className:'mt-2 divide-y divide-gray-100 dark:divide-gray-800'},tip.items.map((it,i)=>{
         const edit=it.recurring&&onEditOccurrence?()=>onEditOccurrence(it.txId,it.date):onEditTx?()=>onEditTx(it.txId):null;
         return h('li',{key:i,className:'py-2.5'},
           h('div',{className:'flex items-baseline justify-between gap-3 text-sm'},
             h('span',{className:'min-w-0 truncate font-medium text-gray-800 dark:text-gray-100'},tipLabel(it)),
-            h('span',{className:`whitespace-nowrap font-bold tabular-nums ${it.amt>=0?'text-emerald-600 dark:text-emerald-400':'text-rose-600 dark:text-rose-400'}`},tipAmount(it))),
+            h('span',{className:`whitespace-nowrap font-bold tabular-nums ${it.amt>=0?'text-emerald-700 dark:text-emerald-400':'text-rose-600 dark:text-rose-400'}`},tipAmount(it))),
           it.txId&&h('div',{className:'mt-1.5 flex flex-wrap items-center gap-2'},
             edit&&h('button',{type:'button',autoFocus:i===0,'aria-label':`${it.label}を直す`,onClick:()=>{setTip(null);edit();},className:'rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700'},'直す'),
             onSkip&&h('button',{type:'button','aria-label':`${it.label}を先に払った`,title:'予定日より前に払い、残高に反映済みの回を予定から外します',onClick:()=>{setTip(null);onSkip(`${it.txId}_${it.date}`);},className:'rounded-lg border border-gray-200 dark:border-gray-600 px-3 py-1.5 text-xs font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800'},'先に払った'),
@@ -3798,14 +3835,14 @@ function TxDetails({ txs, endD, startD, isPast, accounts, skippedKeys, skippedOc
     h('div',{className:'px-5 py-4 border-b border-gray-100 dark:border-gray-700'},
       h('span',{className:'text-base font-semibold text-gray-700 dark:text-gray-300 flex items-center gap-2 flex-wrap'},
         isPast?'過去の取引':'予定明細',
-        list.length>0&&h('span',{className:'text-xs font-normal text-gray-400 dark:text-gray-500 bg-gray-100 dark:bg-gray-700 px-2 py-0.5 rounded-full'},
+        list.length>0&&h('span',{className:'text-xs font-normal text-gray-500 dark:text-gray-400 bg-gray-100 dark:bg-gray-700 px-2 py-0.5 rounded-full'},
           (search.trim()||typeFilter!=='all')?`${filteredList.length}/${list.length}件`:`${list.length}件`),
         skippedCount>0&&h('span',{className:'text-xs font-normal text-orange-400 bg-orange-50 dark:bg-orange-900/20 px-2 py-0.5 rounded-full'},`先に払った ${skippedCount}件`)
       )
     ),
     list.length>0&&h('div',{className:'px-4 py-2 border-b border-gray-100 dark:border-gray-700 flex flex-wrap items-center gap-2'},
       h('div',{className:'relative flex-1 min-w-32'},
-        h('svg',{className:'absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400',fill:'none',stroke:'currentColor',viewBox:'0 0 24 24'},
+        h('svg',{className:'absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-500 dark:text-gray-400',fill:'none',stroke:'currentColor',viewBox:'0 0 24 24'},
           h('path',{strokeLinecap:'round',strokeLinejoin:'round',strokeWidth:2,d:'M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z'})),
         h('input',{
           className:'w-full border border-gray-200 dark:border-gray-600 rounded-lg pl-8 pr-3 py-1.5 text-xs bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100 placeholder-gray-400 focus:outline-none focus:ring-1 focus:ring-indigo-400',
@@ -3827,10 +3864,10 @@ function TxDetails({ txs, endD, startD, isPast, accounts, skippedKeys, skippedOc
       },'リセット')
     ),
     filteredList.length===0&&list.length>0
-      ?h('div',{className:'text-center py-8 text-gray-400 dark:text-gray-500 text-sm'},'条件に一致する取引はありません')
+      ?h('div',{className:'text-center py-8 text-gray-500 dark:text-gray-400 text-sm'},'条件に一致する取引はありません')
       :null,
     list.length===0
-      ?h('div',{className:'text-center py-8 text-gray-400 dark:text-gray-500 text-sm'},isPast?'この期間に記録された取引はありません':'この期間に予定された取引はありません')
+      ?h('div',{className:'text-center py-8 text-gray-500 dark:text-gray-400 text-sm'},isPast?'この期間に記録された取引はありません':'この期間に予定された取引はありません')
         :h('div',null,
             h('div',{className:'overflow-x-auto'},
               h('table',{className:'w-full text-sm'},
@@ -3851,7 +3888,7 @@ function TxDetails({ txs, endD, startD, isPast, accounts, skippedKeys, skippedOc
                       h('td',{className:'px-4 py-2.5 text-gray-500 dark:text-gray-400 whitespace-nowrap text-xs'},fmtDisp(ev.date)),
                       h('td',{className:'px-4 py-2.5 font-medium text-gray-800 dark:text-gray-200'},
                         ev.label,
-                        ev.recurring&&h('span',{className:'ml-1 text-xs text-gray-400 dark:text-gray-500 font-normal'},'定期')
+                        ev.recurring&&h('span',{className:'ml-1 text-xs text-gray-500 dark:text-gray-400 font-normal'},'定期')
                       ),
                       h('td',{className:'px-4 py-2.5 text-gray-500 dark:text-gray-400 text-xs'},ev.category||'—'),
                       h('td',{className:'px-4 py-2.5'},
@@ -3860,7 +3897,7 @@ function TxDetails({ txs, endD, startD, isPast, accounts, skippedKeys, skippedOc
                               fromAcc&&h('span',{className:'flex items-center gap-1'},
                                 h('span',{className:'w-2 h-2 rounded-full flex-shrink-0',style:{backgroundColor:fromAcc.color}}),
                                 h('span',{className:'text-gray-600 dark:text-gray-400'},fromAcc.name)),
-                              h('span',{className:'text-gray-400 mx-0.5'},'→'),
+                              h('span',{className:'text-gray-500 dark:text-gray-400 mx-0.5'},'→'),
                               toAcc&&h('span',{className:'flex items-center gap-1'},
                                 h('span',{className:'w-2 h-2 rounded-full flex-shrink-0',style:{backgroundColor:toAcc.color}}),
                                 h('span',{className:'text-gray-600 dark:text-gray-400'},toAcc.name)))
@@ -3868,9 +3905,9 @@ function TxDetails({ txs, endD, startD, isPast, accounts, skippedKeys, skippedOc
                             ?h('span',{className:'flex items-center gap-1 text-xs text-gray-600 dark:text-gray-400'},
                                 h('span',{className:'w-2 h-2 rounded-full flex-shrink-0',style:{backgroundColor:acc.color}}),
                                 acc.name)
-                            :h('span',{className:'text-gray-400'},'—')
+                            :h('span',{className:'text-gray-500 dark:text-gray-400'},'—')
                       ),
-                      h('td',{className:`px-4 py-2.5 text-right font-semibold whitespace-nowrap ${isIncome?'text-emerald-600 dark:text-emerald-400':isTransfer?'text-purple-600 dark:text-purple-400':'text-red-600 dark:text-red-400'}`},
+                      h('td',{className:`px-4 py-2.5 text-right font-semibold whitespace-nowrap ${isIncome?'text-emerald-700 dark:text-emerald-400':isTransfer?'text-purple-600 dark:text-purple-400':'text-red-700 dark:text-red-400'}`},
                         (()=>{
                           const text=`${isIncome?'+':isTransfer?'':'-'}¥${ev.amount.toLocaleString()}`;
                           const edit=ev.txId&&(ev.recurring?onUpdTx&&(()=>setAmountTarget({txId:ev.txId,date:ev.date})):onEditTx&&(()=>onEditTx(ev.txId)));
@@ -3905,13 +3942,13 @@ function TxDetails({ txs, endD, startD, isPast, accounts, skippedKeys, skippedOc
                   const txId=key.slice(0,sep);
                   const date=key.slice(sep+1);
                   const tx=txMap[txId];
-                  return h('div',{key,className:'flex items-center justify-between text-xs text-gray-400 dark:text-gray-500 bg-gray-50 dark:bg-gray-800/60 rounded px-3 py-1.5'},
+                  return h('div',{key,className:'flex items-center justify-between text-xs text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-gray-800/60 rounded px-3 py-1.5'},
                     h('span',null,
                       h('span',{className:'text-gray-500 dark:text-gray-400'},fmtDisp(date)),
                       h('span',{className:'mx-2'},'—'),
                       tx?tx.label:txId
                     ),
-                    onRestore&&h('button',{onClick:()=>onRestore(key),className:'text-indigo-400 hover:text-indigo-600 dark:hover:text-indigo-300 hover:underline ml-4'},'予定に戻す')
+                    onRestore&&h('button',{onClick:()=>onRestore(key),className:'text-indigo-600 dark:text-indigo-400 hover:text-indigo-600 dark:hover:text-indigo-300 hover:underline ml-4'},'予定に戻す')
                   );
                 })
               )
@@ -3992,7 +4029,7 @@ function AddTxModal({ date, accounts, dark, onSave, onClose, initAccountId, edit
           h('h3',{id:'quick-add-title',className:`text-lg font-semibold ${dark?'text-gray-100':'text-gray-800'}`},editTx?`「${editTx.label}」を編集`:'取引を追加'),
           h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mt-1'},editTx?'変更する項目を修正して保存してください':'種別・金額・口座・日付を入力してください')
         ),
-        h('button',{onClick:onClose,'aria-label':'取引追加を閉じる',className:'text-gray-400 hover:text-gray-600 text-xl leading-none'},'✕')
+        h('button',{onClick:onClose,'aria-label':'取引追加を閉じる',className:'text-gray-500 dark:text-gray-400 hover:text-gray-600 text-xl leading-none'},'✕')
       ),
       h('form',{onSubmit:submit,className:'space-y-4'},
         quickTemplateRow('quick-templates',templates,pickTemplate),
@@ -4014,7 +4051,7 @@ function AddTxModal({ date, accounts, dark, onSave, onClose, initAccountId, edit
             showSugs&&sugs.length>0&&h('div',{className:'absolute left-0 right-0 top-full z-20 mt-1 overflow-hidden rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-xl'},
               sugs.map(tx=>h('button',{key:tx.id,type:'button',onMouseDown:()=>pickSuggestion(tx),className:'flex w-full items-center gap-3 border-b last:border-0 border-gray-100 dark:border-gray-700/60 px-3 py-2.5 text-left hover:bg-indigo-50 dark:hover:bg-indigo-900/20'},
                 h('span',{className:'flex-1 truncate text-sm font-medium text-gray-800 dark:text-gray-200'},tx.label),
-                h('span',{className:'text-xs text-gray-400'},tx.category||''),
+                h('span',{className:'text-xs text-gray-500 dark:text-gray-400'},tx.category||''),
                 h('span',{className:'text-xs tabular-nums text-gray-500 dark:text-gray-400'},`¥${currentAmount(tx).toLocaleString()}`))))
           )
         ),
@@ -4067,7 +4104,7 @@ function AddTxModal({ date, accounts, dark, onSave, onClose, initAccountId, edit
                 h('div',{className:'flex gap-1.5 flex-wrap'},
                   Object.entries(FREQS).map(([v,l])=>h('button',{key:v,type:'button',onClick:()=>sf('frequency',v),
                     'aria-pressed':form.frequency===v,
-                    className:`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${form.frequency===v?'bg-indigo-600 text-white border-indigo-600':(dark?'text-gray-400 border-gray-600 hover:bg-gray-700':'text-gray-600 border-gray-200 hover:bg-gray-50')}`
+                    className:`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${form.frequency===v?'bg-indigo-600 text-white border-indigo-600':(dark?'text-gray-500 dark:text-gray-400 border-gray-600 hover:bg-gray-700':'text-gray-600 border-gray-200 hover:bg-gray-50')}`
                   },l))
                 )
               ),
@@ -4083,7 +4120,7 @@ function AddTxModal({ date, accounts, dark, onSave, onClose, initAccountId, edit
           h('div',{className:'flex gap-2'},
             h('button',{type:'submit',className:'flex-1 bg-indigo-600 text-white py-2.5 rounded-lg text-sm font-semibold hover:bg-indigo-700'},editTx?'変更を保存':'取引を追加'),
             !editTx&&h('button',{type:'button',onClick:()=>submit(null,true),className:`flex-1 border py-2 rounded-lg text-sm font-semibold ${dark?'border-indigo-700 text-indigo-300 hover:bg-indigo-900/30':'border-indigo-200 text-indigo-700 hover:bg-indigo-50'}`},'保存して続けて追加'),
-            h('button',{type:'button',onClick:onClose,className:`flex-1 border py-2 rounded-lg text-sm ${dark?'border-gray-600 text-gray-300 hover:bg-gray-800':'border-gray-300 text-gray-600 hover:bg-gray-50'}`},'キャンセル')
+            h('button',{type:'button',onClick:onClose,className:`flex-1 border py-2 rounded-lg text-sm ${dark?'border-gray-600 text-gray-500 dark:text-gray-400 hover:bg-gray-800':'border-gray-300 text-gray-600 hover:bg-gray-50'}`},'キャンセル')
           )
         )
       )
@@ -4092,7 +4129,7 @@ function AddTxModal({ date, accounts, dark, onSave, onClose, initAccountId, edit
 }
 
 // ─── Monthly breakdown card (実績 / 予測 を1枚に集約) ───
-function netCls(n){ return n>=0?'text-emerald-600 dark:text-emerald-400':'text-rose-500 dark:text-rose-400'; }
+function netCls(n){ return n>=0?'text-emerald-700 dark:text-emerald-400':'text-rose-600 dark:text-rose-400'; }
 function fmtSigned(n){ return `${n>=0?'+':'−'}¥${Math.abs(n).toLocaleString()}`; }
 
 // ─── マネーフォワード MEの口座一覧の貼り付け ─────────────────
@@ -4348,14 +4385,14 @@ function MonthBreakdownCard({ actual, forecast }){
   const emptyExp=view==='actual'?'今月の支出はまだありません':'今月の支出予定はありません';
 
   const renderTable=(items, total, isIncome)=>{
-    const colorCls=isIncome?'text-emerald-600 dark:text-emerald-400':'text-rose-500 dark:text-rose-400';
+    const colorCls=isIncome?'text-emerald-700 dark:text-emerald-400':'text-rose-600 dark:text-rose-400';
     const sign=isIncome?'+':'-';
     return h('div',null,
       h('h3',{className:`text-xs font-semibold ${colorCls} uppercase tracking-widest mb-3`},isIncome?'収入':'支出'),
       items.length===0
-        ?h('p',{className:'text-xs text-gray-400 dark:text-gray-500 py-4'},isIncome?emptyInc:emptyExp)
+        ?h('p',{className:'text-xs text-gray-500 dark:text-gray-400 py-4'},isIncome?emptyInc:emptyExp)
         :h('table',{className:'w-full text-sm'},
-          h('thead',{className:'text-gray-400 dark:text-gray-500 text-xs'},
+          h('thead',{className:'text-gray-500 dark:text-gray-400 text-xs'},
             h('tr',{className:'border-b border-gray-100 dark:border-gray-700/60'},
               h('th',{className:'text-left py-2 font-medium'},'名前'),
               h('th',{className:'text-right py-2 font-medium'},'金額')
@@ -4366,7 +4403,7 @@ function MonthBreakdownCard({ actual, forecast }){
               return h('tr',{key:i,className:'hover:bg-gray-50 dark:hover:bg-gray-700/30'},
                 h('td',{className:'py-2'},
                   h('div',{className:'font-medium text-gray-800 dark:text-gray-200'},it.label),
-                  it.count>1&&h('div',{className:'text-xs text-gray-400 dark:text-gray-500'},`${it.count}回`)
+                  it.count>1&&h('div',{className:'text-xs text-gray-500 dark:text-gray-400'},`${it.count}回`)
                 ),
                 h('td',{className:`py-2 text-right font-semibold ${colorCls} whitespace-nowrap tabular-nums`},`${sign}¥${it.total.toLocaleString()}`)
               );
@@ -4389,9 +4426,9 @@ function MonthBreakdownCard({ actual, forecast }){
     h('button',{onClick:()=>setOpen(v=>!v),className:'w-full flex items-center justify-between px-5 py-4 text-left hover:bg-gray-50 dark:hover:bg-gray-700/40 transition-colors gap-3'},
       h('span',{className:'text-sm font-semibold text-gray-700 dark:text-gray-200 flex-shrink-0'},'今月の収支'),
       h('div',{className:'flex items-center gap-5 ml-auto'},
-        figure('実績','text-gray-400 dark:text-gray-500',aNet),
-        figure('予測','text-indigo-400 dark:text-indigo-300',fNet),
-        h('span',{className:'text-gray-400 dark:text-gray-500 text-xs flex-shrink-0'},open?'▲':'▼')
+        figure('実績','text-gray-500 dark:text-gray-400',aNet),
+        figure('予測','text-indigo-600 dark:text-indigo-300',fNet),
+        h('span',{className:'text-gray-500 dark:text-gray-400 text-xs flex-shrink-0'},open?'▲':'▼')
       )
     ),
     open&&h('div',{className:'border-t border-gray-100 dark:border-gray-700/60'},
@@ -4401,7 +4438,7 @@ function MonthBreakdownCard({ actual, forecast }){
             className:`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors ${view===v?(v==='actual'?'bg-gray-900 dark:bg-white text-white dark:text-gray-900':'bg-indigo-600 text-white'):'text-gray-500 dark:text-gray-400 border border-gray-200 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700'}`},
             `${label} ${range}`))
       ),
-      view==='forecast'&&h('p',{className:'px-5 pt-2 text-xs text-gray-400 dark:text-gray-500'},'登録済みの定期取引と予定（単発）から、今月末までの収支を予測した金額です。'),
+      view==='forecast'&&h('p',{className:'px-5 pt-2 text-xs text-gray-500 dark:text-gray-400'},'登録済みの定期取引と予定（単発）から、今月末までの収支を予測した金額です。'),
       h('div',{className:'px-5 pb-5 pt-4 grid grid-cols-2 gap-4 sm:gap-6'},
         renderTable(data.incomeItems,data.incTotal,true),
         renderTable(data.expenseItems,data.expTotal,false)
@@ -4625,6 +4662,14 @@ function Dashboard({ accounts, txs, loans, dark, lowBalance=0, onLowBalanceChang
     setEditTxId(txId);
   }
 
+  if(!accounts.length)return h('section',{'aria-labelledby':'start-title',className:cardCls+' mx-auto mt-4 w-full max-w-lg p-6 sm:p-8'},
+    h('h2',{id:'start-title',className:'text-xl font-bold text-gray-900 dark:text-gray-100'},'はじめましょう'),
+    h('p',{className:'mt-1 text-sm text-gray-600 dark:text-gray-300'},'口座と予定を入れると、先の残高が見えます。'),
+    h('ol',{className:'mt-6 space-y-4'},[['口座を追加','名前と今の残高だけで始められます'],['給与や家賃を登録','毎月の予定は自動で繰り返します'],['残高表で先を確認','足りなくなる日が前もって分かります']].map(([title,text],index)=>
+      h('li',{key:title,className:'flex gap-3'},
+        h('span',{'aria-hidden':true,className:`flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full text-sm font-bold ${index?'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300':'bg-emerald-600 text-white'}`},index+1),
+        h('div',null,h('p',{className:'text-sm font-semibold text-gray-800 dark:text-gray-100'},title),h('p',{className:'text-xs text-gray-500 dark:text-gray-400'},text))))),
+    onNavigate&&h('button',{type:'button',onClick:()=>onNavigate('accounts'),className:addBtnCls+' mt-6 w-full justify-center py-3'},'＋ 口座を追加'));
   return h('div',{className:'flex flex-col gap-4'},
     addDate&&onAddTx&&h(AddTxModal,{date:addDate,accounts,dark,initAccountId:addAccId,suggestions:txs.filter(tx=>!tx.loanPayment&&!tx.loanPlan&&!tx.salary),onClose:()=>{setAddDate(null);setAddAccId(null);},onSave:(tx,options)=>{onAddTx(tx);if(options?.keepOpen)return;setAddDate(null);setAddAccId(null);}}),
     editTx&&onUpdTx&&h(AddTxModal,{date:editTx.startDate||todayStr(),accounts,dark,editTx,onClose:()=>setEditTxId(null),onSave:tx=>{onUpdTx(tx);setEditTxId(null);}}),
@@ -4749,7 +4794,7 @@ function Dashboard({ accounts, txs, loans, dark, lowBalance=0, onLowBalanceChang
                   ),
                   parsed&&h('p',{className:'text-[11px] text-gray-500 dark:text-gray-400 tabular-nums'},`保存後の今日の見込み ¥${Math.round(balancePreview(a,parsed.value,todays.length>0&&editIncl)).toLocaleString()}`),
                   editBal.trim()!==''&&!parsed&&h('p',{className:'text-[11px] text-rose-600'},'金額を読み取れません（例: 120000、-5万）'),
-                  h('p',{className:'text-[11px] text-gray-400 dark:text-gray-500'},'「-50000」のように打つと今の残高から増減します')
+                  h('p',{className:'text-[11px] text-gray-500 dark:text-gray-400'},'「-50000」のように打つと今の残高から増減します')
                 );
               })(),
               h('div',{className:'flex items-center gap-2'},
@@ -4765,7 +4810,7 @@ function Dashboard({ accounts, txs, loans, dark, lowBalance=0, onLowBalanceChang
       h('div',{className:'flex items-center justify-between gap-3 px-1 flex-wrap'},
         h('h2',{id:'balance-table-title',className:'text-lg font-bold text-gray-900 dark:text-gray-100'},'残高表'),
         h('label',{className:'flex items-center gap-2 flex-shrink-0'},
-          h('span',{className:'text-xs text-gray-400 dark:text-gray-500 hidden sm:inline'},'期間'),
+          h('span',{className:'text-xs text-gray-500 dark:text-gray-400 hidden sm:inline'},'期間'),
           h('select',{value:pIdx,onChange:e=>setPIdx(Number(e.target.value)),className:'rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-xs font-semibold text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-slate-400','aria-label':'残高表の表示期間'},
             PERIODS.map((p,i)=>h('option',{key:p.label,value:i},p.label))
           )
@@ -4785,17 +4830,17 @@ function Dashboard({ accounts, txs, loans, dark, lowBalance=0, onLowBalanceChang
         h('div',{className:cardCls+' p-4 sm:p-5'},
           h('div',{className:'flex items-start justify-between gap-3 pb-3 border-b border-gray-100 dark:border-gray-700'},
             h('div',null,
-              h('p',{className:'text-xs font-medium text-gray-400'},'定期収支 / 月（直近の月給を含む目安）'),
-              h('p',{className:`text-2xl sm:text-3xl font-bold tabular-nums mt-1.5 ${net>=0?'text-emerald-600 dark:text-emerald-400':'text-rose-600 dark:text-rose-400'}`},`${net>=0?'+':'-'}¥${Math.abs(net).toLocaleString()}`)
+              h('p',{className:'text-xs font-medium text-gray-500 dark:text-gray-400'},'定期収支 / 月（直近の月給を含む目安）'),
+              h('p',{className:`text-2xl sm:text-3xl font-bold tabular-nums mt-1.5 ${net>=0?'text-emerald-700 dark:text-emerald-400':'text-rose-600 dark:text-rose-400'}`},`${net>=0?'+':'-'}¥${Math.abs(net).toLocaleString()}`)
             ),
             h('span',{className:`rounded-full px-2.5 py-1 text-[11px] font-semibold ${net>=0?'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300':'bg-rose-50 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300'}`},net>=0?'黒字':'赤字')
           ),
           h('div',{className:'grid grid-cols-2 gap-4 pt-3'},
-            h('div',null,h('p',{className:'text-xs text-gray-400'},'定期収入'),h('p',{className:'text-lg font-bold text-gray-900 dark:text-gray-100 tabular-nums mt-1 break-all'},`¥${monthly.inc.toLocaleString()}`),monthly.salaryMonths.length>0&&h('p',{className:'mt-1 text-[11px] text-gray-500 dark:text-gray-400'},`うち月給（直近 ${monthly.salaryMonths.map(month=>month.replace('-','/')).join('・')}）¥${monthly.salary.toLocaleString()}`)),
-            h('div',null,h('p',{className:'text-xs text-gray-400'},'定期支出'),h('p',{className:'text-lg font-bold text-gray-900 dark:text-gray-100 tabular-nums mt-1 break-all'},`¥${monthly.exp.toLocaleString()}`))
+            h('div',null,h('p',{className:'text-xs text-gray-500 dark:text-gray-400'},'定期収入'),h('p',{className:'text-lg font-bold text-gray-900 dark:text-gray-100 tabular-nums mt-1 break-all'},`¥${monthly.inc.toLocaleString()}`),monthly.salaryMonths.length>0&&h('p',{className:'mt-1 text-[11px] text-gray-500 dark:text-gray-400'},`うち月給（直近 ${monthly.salaryMonths.map(month=>month.replace('-','/')).join('・')}）¥${monthly.salary.toLocaleString()}`)),
+            h('div',null,h('p',{className:'text-xs text-gray-500 dark:text-gray-400'},'定期支出'),h('p',{className:'text-lg font-bold text-gray-900 dark:text-gray-100 tabular-nums mt-1 break-all'},`¥${monthly.exp.toLocaleString()}`))
           ),
           latestInvestment!=null&&h('button',{onClick:()=>onNavigate&&onNavigate('investments'),className:'mt-3 pt-3 border-t border-gray-100 dark:border-gray-700 w-full flex items-center justify-between gap-3 text-left'},
-            h('span',{className:'text-xs text-gray-400'},liveInvestment?`投資資産（時価 ${liveInvestment.at.toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})}）`:'投資資産（前回記録）'),
+            h('span',{className:'text-xs text-gray-500 dark:text-gray-400'},liveInvestment?`投資資産（時価 ${liveInvestment.at.toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})}）`:'投資資産（前回記録）'),
             h('span',{className:'text-sm font-bold text-gray-800 dark:text-gray-100'},`¥${Math.round(latestInvestment).toLocaleString()} →`)
           )
         )
@@ -4804,22 +4849,22 @@ function Dashboard({ accounts, txs, loans, dark, lowBalance=0, onLowBalanceChang
     h('details',{className:cardCls+' overflow-hidden group'},
       h('summary',{className:'flex cursor-pointer list-none items-center justify-between px-5 py-4 text-sm font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800'},
         h('span',null,isPast?'過去の推移をグラフで見る':'将来予測をグラフで見る'),
-        h('span',{className:'text-xs font-normal text-gray-400'},
+        h('span',{className:'text-xs font-normal text-gray-500 dark:text-gray-400'},
           h('span',{className:'group-open:hidden'},'開く'),
           h('span',{className:'hidden group-open:inline'},'閉じる')
         )
       ),
       h('div',{className:'border-t border-gray-100 dark:border-gray-700 p-5'},
         isPast
-          ?h('p',{className:'text-xs text-gray-400 dark:text-gray-500 mb-3'},'定期取引から逆算した過去の残高推移です')
-          :onAddTx&&h('p',{className:'text-xs text-gray-400 dark:text-gray-500 mb-3'},'グラフをクリックするとその日付で取引を追加できます'),
+          ?h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mb-3'},'定期取引から逆算した過去の残高推移です')
+          :onAddTx&&h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mb-3'},'グラフをクリックするとその日付で取引を追加できます'),
         h(SvgChart,{data:fData,accounts,dark,onDateClick:(!isPast&&onAddTx)?setAddDate:undefined,hiddenAccIds,onToggleAcc:toggleAccId})
       )
     ),
     h('details',{className:cardCls+' overflow-hidden group'},
       h('summary',{className:'flex cursor-pointer list-none items-center justify-between px-5 py-4 text-sm font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800'},
         h('span',null,isPast?'過去の取引明細':'予定明細'),
-        h('span',{className:'text-xs font-normal text-gray-400'},
+        h('span',{className:'text-xs font-normal text-gray-500 dark:text-gray-400'},
           h('span',{className:'group-open:hidden'},'開く'),
           h('span',{className:'hidden group-open:inline'},'閉じる')
         )
@@ -4860,10 +4905,10 @@ function SyncStatus({status,onRetry}){
   const state=status?.state||'synced';
   const meta={
     saving:{label:'保存中',cls:'text-indigo-600 dark:text-indigo-400',spin:true},
-    synced:{label:'同期済',cls:'text-emerald-600 dark:text-emerald-400'},
-    offline:{label:'オフライン',cls:'text-amber-600 dark:text-amber-400'},
+    synced:{label:'同期済',cls:'text-emerald-700 dark:text-emerald-400'},
+    offline:{label:'オフライン',cls:'text-amber-700 dark:text-amber-400'},
     error:{label:'同期失敗',cls:'text-rose-600 dark:text-rose-400'},
-    conflict:{label:'更新の競合',cls:'text-amber-600 dark:text-amber-400'},
+    conflict:{label:'更新の競合',cls:'text-amber-700 dark:text-amber-400'},
     stale:{label:'更新あり',cls:'text-indigo-600 dark:text-indigo-400'}
   }[state];
   return h('button',{onClick:state==='error'?onRetry:undefined,disabled:state!=='error',className:`flex items-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-full text-xs sm:text-sm ${meta.cls} ${state==='error'?'hover:bg-rose-50 dark:hover:bg-rose-900/20':'cursor-default'}`,'aria-live':'polite',title:status?.message||meta.label},
@@ -4921,7 +4966,7 @@ function UpcomingPayments({txs,accounts,skippedKeys,onSkip,onDeleteTx,onUpdTx,on
     }),
     h('div',{className:'flex items-center gap-2.5 mb-4'},
       h('div',{className:'w-8 h-8 rounded-lg bg-amber-100 dark:bg-amber-900/50 flex items-center justify-center'},
-        h('svg',{className:'w-4 h-4 text-amber-600 dark:text-amber-400',viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:'2'},
+        h('svg',{className:'w-4 h-4 text-amber-700 dark:text-amber-400',viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:'2'},
           h('rect',{x:'3',y:'4',width:'18',height:'18',rx:'2',ry:'2'}),
           h('line',{x1:'16',y1:'2',x2:'16',y2:'6'}),
           h('line',{x1:'8',y1:'2',x2:'8',y2:'6'}),
@@ -4929,30 +4974,30 @@ function UpcomingPayments({txs,accounts,skippedKeys,onSkip,onDeleteTx,onUpdTx,on
         )
       ),
       h('h2',{className:'text-base font-semibold text-gray-700 dark:text-gray-300'},'これからの予定（30日）'),
-      h('span',{className:'ml-auto text-xs bg-amber-100 dark:bg-amber-900/40 text-amber-600 dark:text-amber-400 rounded-full px-2 py-0.5 font-medium'},`${events.length}件`)
+      h('span',{className:'ml-auto text-xs bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-400 rounded-full px-2 py-0.5 font-medium'},`${events.length}件`)
     ),
     recent.length>0&&h('div',{className:'mb-3 rounded-xl bg-gray-50 dark:bg-gray-900/40 px-3 py-2.5'},
       h('p',{className:'text-xs font-semibold text-gray-600 dark:text-gray-300'},'残高に自動反映した予定'),
       h('p',{className:'text-[11px] text-gray-500 dark:text-gray-400 mt-0.5'},'金額が違ったときだけ直してください'),
       h('ul',{className:'mt-1.5 divide-y divide-gray-200/70 dark:divide-gray-700'},recent.map(ev=>h('li',{key:`${ev.txId}_${ev.date}`,className:'flex items-center gap-2 py-1.5 text-sm'},
         h('span',{className:'w-12 shrink-0 text-xs text-gray-500 dark:text-gray-400 tabular-nums'},ev.date.slice(5).replace('-','/')),
-        h('span',{className:'flex-1 min-w-0 truncate text-gray-700 dark:text-gray-200'},ev.label,ev.confirmed&&h('span',{className:'ml-1.5 text-xs text-amber-600 dark:text-amber-400'},'確定額')),
-        amountButton(ev.label,`${ev.type==='income'?'+':'-'}¥${ev.amount.toLocaleString()}`,()=>setAmountTarget(ev),`font-semibold whitespace-nowrap ${ev.type==='income'?'text-emerald-600 dark:text-emerald-400':'text-rose-500 dark:text-rose-400'}`)
+        h('span',{className:'flex-1 min-w-0 truncate text-gray-700 dark:text-gray-200'},ev.label,ev.confirmed&&h('span',{className:'ml-1.5 text-xs text-amber-700 dark:text-amber-400'},'確定額')),
+        amountButton(ev.label,`${ev.type==='income'?'+':'-'}¥${ev.amount.toLocaleString()}`,()=>setAmountTarget(ev),`font-semibold whitespace-nowrap ${ev.type==='income'?'text-emerald-700 dark:text-emerald-400':'text-rose-600 dark:text-rose-400'}`)
       )))
     ),
     h('div',{className:'divide-y divide-gray-100 dark:divide-gray-700'},
       events.slice(0,showAll?events.length:6).map((ev,i)=>
         h('div',{key:i,className:'flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2.5'},
           h('div',{className:`w-11 text-center flex-shrink-0 rounded-lg py-1 ${ev.daysLeft===0?'bg-amber-100 dark:bg-amber-900/40':'bg-gray-50 dark:bg-gray-700/50'}`},
-            h('div',{className:`text-base font-bold leading-none tabular-nums ${ev.daysLeft===0?'text-amber-600 dark:text-amber-400':'text-gray-600 dark:text-gray-300'}`},ev.daysLeft===0?'今日':ev.daysLeft),
-            ev.daysLeft>0&&h('div',{className:'text-xs text-gray-400 dark:text-gray-500 mt-0.5'},'日後')
+            h('div',{className:`text-base font-bold leading-none tabular-nums ${ev.daysLeft===0?'text-amber-700 dark:text-amber-400':'text-gray-600 dark:text-gray-300'}`},ev.daysLeft===0?'今日':ev.daysLeft),
+            ev.daysLeft>0&&h('div',{className:'text-xs text-gray-500 dark:text-gray-400 mt-0.5'},'日後')
           ),
           h('div',{className:'flex-1 min-w-0'},
             h('p',{className:'text-sm font-medium text-gray-800 dark:text-gray-200 break-words'},ev.label),
-            h('p',{className:'text-xs text-gray-400 dark:text-gray-500 mt-0.5'},ev.date.slice(5).replace('-','/'),ev.recurring&&h('span',{className:`ml-1.5 ${ev.confirmed?'text-amber-600 dark:text-amber-400':'text-gray-400'}`},ev.confirmed?'確定額':'概算'))
+            h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mt-0.5'},ev.date.slice(5).replace('-','/'),ev.recurring&&h('span',{className:`ml-1.5 ${ev.confirmed?'text-amber-700 dark:text-amber-400':'text-gray-500 dark:text-gray-400'}`},ev.confirmed?'確定額':'概算'))
           ),
           (()=>{
-            const text=`${ev.type==='income'?'+':'-'}¥${ev.amount.toLocaleString()}`,cls=`text-sm font-bold whitespace-nowrap ${ev.type==='income'?'text-emerald-600 dark:text-emerald-400':'text-rose-500 dark:text-rose-400'}`;
+            const text=`${ev.type==='income'?'+':'-'}¥${ev.amount.toLocaleString()}`,cls=`text-sm font-bold whitespace-nowrap ${ev.type==='income'?'text-emerald-700 dark:text-emerald-400':'text-rose-600 dark:text-rose-400'}`;
             const edit=ev.recurring?onUpdTx&&(()=>setAmountTarget(ev)):onEditTx&&(()=>onEditTx(ev.txId));
             return edit?amountButton(ev.label,text,edit,cls):h('span',{className:`tabular-nums ${cls}`},text);
           })(),
@@ -5030,13 +5075,13 @@ function CardImportDialog({parsed,fileName,editing,txs,cardData,onSave,onClose})
         !editing&&existing&&h('p',{className:'text-xs text-amber-700 dark:text-amber-300'},`${payMonth} の明細は取り込み済みです。保存すると置き換えます`),
         h('div',null,
           h('p',{className:'text-xs font-semibold text-gray-700 dark:text-gray-200'},'カテゴリ別'),
-          h('div',{className:'mt-1 flex flex-wrap gap-1.5'},Object.entries(byCategory).sort((a,b)=>b[1]-a[1]).map(([cat,amount])=>h('span',{key:cat,className:`rounded-full px-2 py-0.5 text-xs tabular-nums ${cat===CARD_SKIP_CAT?'bg-gray-100 dark:bg-gray-800 text-gray-400':'bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300'}`},`${cat} ${yen(amount)}`)))
+          h('div',{className:'mt-1 flex flex-wrap gap-1.5'},Object.entries(byCategory).sort((a,b)=>b[1]-a[1]).map(([cat,amount])=>h('span',{key:cat,className:`rounded-full px-2 py-0.5 text-xs tabular-nums ${cat===CARD_SKIP_CAT?'bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400':'bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300'}`},`${cat} ${yen(amount)}`)))
         ),
         h('div',null,
           h('p',{className:'text-xs font-semibold text-gray-700 dark:text-gray-200'},`お店ごとのカテゴリ（${groups.length}件）`),
           h('p',{className:'text-[11px] text-gray-500 dark:text-gray-400'},'直したカテゴリは覚えて、次の取り込みから使います。積立などは「集計しない」にしてください'),
           h('ul',{className:'mt-2 divide-y divide-gray-100 dark:divide-gray-800'},groups.map(group=>h('li',{key:group.key,className:'flex items-center gap-2 py-1.5'},
-            h('span',{className:'min-w-0 flex-1 truncate text-sm text-gray-800 dark:text-gray-100'},group.name,group.count>1&&h('span',{className:'ml-1 text-[11px] text-gray-400'},`×${group.count}`)),
+            h('span',{className:'min-w-0 flex-1 truncate text-sm text-gray-800 dark:text-gray-100'},group.name,group.count>1&&h('span',{className:'ml-1 text-[11px] text-gray-500 dark:text-gray-400'},`×${group.count}`)),
             h('span',{className:'shrink-0 text-xs tabular-nums text-gray-600 dark:text-gray-300'},yen(group.amount)),
             h('select',{value:categoryOf(group),'aria-label':`${group.name}のカテゴリ`,onChange:e=>{const value=e.target.value;setStores(current=>({...current,[group.key]:value}));},
               className:'shrink-0 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-2 py-1 text-xs text-gray-900 dark:text-gray-100'},
@@ -5087,11 +5132,14 @@ function AnalysisView({txs,budgets,onBudgetChange,skippedOccurrences,cardData=EM
     const items=statement.items||[],sum=items.reduce((total,item)=>total+Number(item.amount),0);
     setCardImport({editing:statement,fileName:'',parsed:{items,bonus:[],cards:statement.cards||[],total:Number(statement.total??sum),sum:Number(statement.total??sum)}});
   }
+  const cardDataRef=useRef(cardData);cardDataRef.current=cardData;
   function removeStatement(statement){
-    if(!window.confirm(`${statement.payMonth.replace('-','年')}月払いのカード明細を削除しますか？（残高表の確定額はそのままです）`))return;
-    // メールから作った明細は、控えておかないと次の起動で作り直される。
-    const dismissed=statement.auto?{dismissed:[...(cardData.dismissed||[]),`${statement.txId}_${statement.payMonth}`]}:{};
-    onCardDataChange({...cardData,...dismissed,statements:(cardData.statements||[]).filter(item=>item.id!==statement.id)});
+    askConfirm({title:'カード明細を削除',message:`${statement.payMonth.replace('-','年')}月払いの明細を削除しますか？残高表の確定額はそのままです。`},()=>{
+      // メールから作った明細は、控えておかないと次の起動で作り直される。
+      const latest=cardDataRef.current;
+      const dismissed=statement.auto?{dismissed:[...(latest.dismissed||[]),`${statement.txId}_${statement.payMonth}`]}:{};
+      onCardDataChange({...latest,...dismissed,statements:(latest.statements||[]).filter(item=>item.id!==statement.id)});
+    });
   }
   const [draft,setDraft]=useState(budgets||{});
   useEffect(()=>setDraft(budgets||{}),[budgets]);
@@ -5113,34 +5161,34 @@ function AnalysisView({txs,budgets,onBudgetChange,skippedOccurrences,cardData=EM
   const maxCategory=Math.max(1,...shownCats.map(c=>current.byCategory[c]||0));
   return h('div',{className:'space-y-5'},
     h('div',{className:'flex items-end justify-between gap-3'},
-      h('div',null,h('h2',{className:'text-xl font-bold text-gray-900 dark:text-gray-100'},'分析・予算'),h('p',{className:'text-sm text-gray-400 dark:text-gray-500 mt-1'},`${base.getFullYear()!==todayD().getFullYear()?`${base.getFullYear()}年`:''}${monthLabel}の実績と予算`)),
+      h('div',null,h('h2',{className:'text-xl font-bold text-gray-900 dark:text-gray-100'},'分析・予算'),h('p',{className:'text-sm text-gray-500 dark:text-gray-400 mt-1'},`${base.getFullYear()!==todayD().getFullYear()?`${base.getFullYear()}年`:''}${monthLabel}の実績と予算`)),
       h('div',{className:'flex flex-col items-end gap-1'},
         h('div',{className:'flex items-center gap-1'},
           h('button',{type:'button',onClick:()=>setMonthOffset(value=>value-1),'aria-label':'前の月',className:'rounded-lg border border-gray-200 dark:border-gray-700 px-2.5 py-1 text-sm text-gray-600 dark:text-gray-300'},'‹'),
           monthOffset!==0&&h('button',{type:'button',onClick:()=>setMonthOffset(0),className:'rounded-lg px-2 py-1 text-xs font-semibold text-indigo-600 dark:text-indigo-300'},'今月'),
           h('button',{type:'button',onClick:()=>setMonthOffset(value=>value+1),disabled:monthOffset>=0,'aria-label':'次の月',className:'rounded-lg border border-gray-200 dark:border-gray-700 px-2.5 py-1 text-sm text-gray-600 dark:text-gray-300 disabled:opacity-30'},'›')
         ),
-        h('span',{className:'text-xs text-gray-400 dark:text-gray-500'},`集計 ${fmtDisp(fmt(current.start))}〜${fmtDisp(fmt(current.end))}`)
+        h('span',{className:'text-xs text-gray-500 dark:text-gray-400'},`集計 ${fmtDisp(fmt(current.start))}〜${fmtDisp(fmt(current.end))}`)
       )
     ),
     h('div',{className:'grid grid-cols-2 lg:grid-cols-4 gap-3'},
       [
-        [`${monthLabel}の支出`,`¥${current.expense.toLocaleString()}`,'text-rose-500'],
-        [`${monthLabel}の収支`,`${current.net>=0?'+':'-'}¥${Math.abs(current.net).toLocaleString()}`,current.net>=0?'text-emerald-600':'text-rose-500'],
-        [monthOffset===0?`前月比（${previousLabel}）`:'前月比',change===null?'—':`${change>=0?'+':''}${change}%`,change!==null&&change>0?'text-rose-500':'text-emerald-600'],
+        [`${monthLabel}の支出`,`¥${current.expense.toLocaleString()}`,'text-rose-600 dark:text-rose-400'],
+        [`${monthLabel}の収支`,`${current.net>=0?'+':'-'}¥${Math.abs(current.net).toLocaleString()}`,current.net>=0?'text-emerald-700 dark:text-emerald-400':'text-rose-600 dark:text-rose-400'],
+        [monthOffset===0?`前月比（${previousLabel}）`:'前月比',change===null?'—':`${change>=0?'+':''}${change}%`,change!==null&&change>0?'text-rose-600 dark:text-rose-400':'text-emerald-700 dark:text-emerald-400'],
         ['定期支出（月の目安）',`¥${Math.round(fixedMonthly).toLocaleString()}`,'text-indigo-600 dark:text-indigo-400']
-      ].map(([label,value,color])=>h('div',{key:label,className:cardCls+' p-4'},h('p',{className:'text-xs text-gray-400 dark:text-gray-500 mb-2'},label),h('p',{className:`text-xl sm:text-2xl font-bold tabular-nums ${color}`},value)))
+      ].map(([label,value,color])=>h('div',{key:label,className:cardCls+' p-4'},h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mb-2'},label),h('p',{className:`text-xl sm:text-2xl font-bold tabular-nums ${color}`},value)))
     ),
     h('div',{className:'grid grid-cols-1 lg:grid-cols-2 gap-5'},
       h('section',{className:cardCls+' p-5','aria-labelledby':'category-analysis-title'},
         h('div',{className:'flex items-center justify-between mb-4'},
           h('h3',{id:'category-analysis-title',className:'font-semibold text-gray-800 dark:text-gray-100'},'カテゴリ別支出'),
-          h('span',{className:'text-xs text-gray-400'},`${previousLabel} ¥${previous.expense.toLocaleString()}`)
+          h('span',{className:'text-xs text-gray-500 dark:text-gray-400'},`${previousLabel} ¥${previous.expense.toLocaleString()}`)
         ),
         current.cardMonths>0&&h('p',{className:'-mt-2 mb-3 text-[11px] text-gray-500 dark:text-gray-400'},current.pendingDebits.length
           ?`カードは取り込んだ明細の内訳で数えています（引き落とし ${current.pendingDebits.map(date=>fmtDisp(date)).join('・')} 予定の分を含む）`
           :'カードの引き落としは、取り込んだ明細の内訳で数えています'),
-        shownCats.length===0&&h('p',{className:'text-sm text-gray-400'},'この月・前月の支出はまだありません'),
+        shownCats.length===0&&h('p',{className:'text-sm text-gray-500 dark:text-gray-400'},'この月・前月の支出はまだありません'),
         h('div',{className:'space-y-3'},shownCats.map(cat=>{
           const amount=current.byCategory[cat]||0;
           return h('div',{key:cat},
@@ -5151,7 +5199,7 @@ function AnalysisView({txs,budgets,onBudgetChange,skippedOccurrences,cardData=EM
       ),
       h('section',{className:cardCls+' p-5','aria-labelledby':'budget-title'},
         h('div',{className:'flex items-center justify-between gap-3 mb-4'},
-          h('div',null,h('h3',{id:'budget-title',className:'font-semibold text-gray-800 dark:text-gray-100'},'月間予算'),h('p',{className:'text-xs text-gray-400 mt-0.5'},`合計 ¥${totalBudget.toLocaleString()}・入力すると自動で保存します`)),
+          h('div',null,h('h3',{id:'budget-title',className:'font-semibold text-gray-800 dark:text-gray-100'},'月間予算'),h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mt-0.5'},`合計 ¥${totalBudget.toLocaleString()}・入力すると自動で保存します`)),
           unusedCount>0&&h('button',{type:'button','aria-expanded':showUnused,onClick:()=>setShowUnused(value=>!value),className:'flex-shrink-0 text-xs font-semibold text-indigo-600 dark:text-indigo-300 hover:underline'},showUnused?'使っていない項目を隠す':`使っていない${unusedCount}項目を表示`)
         ),
         h('div',{className:'space-y-3'},EXPENSE_CATS.filter(cat=>showUnused||usedBudget(cat)).map(cat=>{
@@ -5160,7 +5208,7 @@ function AnalysisView({txs,budgets,onBudgetChange,skippedOccurrences,cardData=EM
             h('label',{htmlFor:`budget-${cat}`,className:'text-xs text-gray-600 dark:text-gray-300'},cat),
             h('div',{className:'min-w-0'},
               h('div',{className:'h-2 rounded-full bg-gray-100 dark:bg-gray-700 overflow-hidden',role:'progressbar','aria-label':`${cat}予算消化率`,'aria-valuenow':Math.min(rate,100),'aria-valuemin':'0','aria-valuemax':'100'},h('div',{className:`h-full rounded-full ${rate>100?'bg-rose-500':rate>80?'bg-amber-500':'bg-emerald-500'}`,style:{width:`${Math.min(rate,100)}%`}})),
-              h('p',{className:`text-[10px] mt-1 ${rate>100?'text-rose-500':'text-gray-400'}`},budget?`¥${spent.toLocaleString()} / ${rate}%`:`¥${spent.toLocaleString()} / 未設定`)
+              h('p',{className:`text-[10px] mt-1 ${rate>100?'text-rose-600 dark:text-rose-400':'text-gray-500 dark:text-gray-400'}`},budget?`¥${spent.toLocaleString()} / ${rate}%`:`¥${spent.toLocaleString()} / 未設定`)
             ),
             h('input',{id:`budget-${cat}`,type:'number',min:'0',inputMode:'numeric',value:draft[cat]||'',onChange:e=>setDraft(v=>({...v,[cat]:Number(e.target.value)||0})),onBlur:saveBudgets,onKeyDown:e=>{if(e.key==='Enter'&&!e.nativeEvent?.isComposing)e.currentTarget.blur();},className:'w-full border border-gray-200 dark:border-gray-600 rounded-lg px-2 py-1.5 text-xs text-right bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100',placeholder:'0','aria-label':`${cat}の月間予算`})
           );
@@ -5171,7 +5219,7 @@ function AnalysisView({txs,budgets,onBudgetChange,skippedOccurrences,cardData=EM
       h('div',{className:'flex flex-wrap items-start justify-between gap-3'},
         h('div',null,
           h('h3',{id:'card-statement-title',className:'font-semibold text-gray-800 dark:text-gray-100'},'カード明細の取り込み'),
-          h('p',{className:'text-xs text-gray-400 mt-0.5'},'VPASSの「ご利用明細」からダウンロードしたCSVを読み、お店ごとにカテゴリへ振り分けます。楽天カードは、設定の自動反映でメールから入ります')
+          h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mt-0.5'},'VPASSの「ご利用明細」からダウンロードしたCSVを読み、お店ごとにカテゴリへ振り分けます。楽天カードは、設定の自動反映でメールから入ります')
         ),
         h('label',{className:'cursor-pointer rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white'},'CSVを選ぶ',
           h('input',{type:'file',accept:'.csv,text/csv',className:'sr-only',onChange:e=>{readCardCsv(e.target.files?.[0]);e.target.value='';}}))
@@ -5181,10 +5229,10 @@ function AnalysisView({txs,budgets,onBudgetChange,skippedOccurrences,cardData=EM
         const tx=txs.find(item=>item.id===statement.txId);
         return h('li',{key:statement.id,className:'flex flex-wrap items-center justify-between gap-2 py-2 text-sm'},
           h('button',{type:'button',onClick:()=>{const t=todayD(),[year,month]=statement.payMonth.split('-').map(Number);setMonthOffset((year-t.getFullYear())*12+month-1-t.getMonth());},className:'text-left text-gray-700 dark:text-gray-200 hover:underline'},
-            `${statement.payMonth.replace('-','年')}月払い`,h('span',{className:'ml-2 text-xs text-gray-400'},`${(statement.items||[]).length}件${tx?`・${tx.label}`:''}${statement.auto?'・メールから':''}`)),
+            `${statement.payMonth.replace('-','年')}月払い`,h('span',{className:'ml-2 text-xs text-gray-500 dark:text-gray-400'},`${(statement.items||[]).length}件${tx?`・${tx.label}`:''}${statement.auto?'・メールから':''}`)),
           h('span',{className:'flex items-center gap-3'},h('span',{className:'font-semibold tabular-nums text-gray-800 dark:text-gray-100'},`¥${Number(statement.total||0).toLocaleString()}`),
             h('button',{type:'button',onClick:()=>editStatement(statement),className:'text-xs text-indigo-600 dark:text-indigo-300 hover:underline'},'分類を直す'),
-            h('button',{type:'button',onClick:()=>removeStatement(statement),className:'text-xs text-red-500 hover:underline'},'削除'))
+            h('button',{type:'button',onClick:()=>removeStatement(statement),className:'text-xs text-red-700 dark:text-red-400 hover:underline'},'削除'))
         );
       }))
     ),
@@ -5216,7 +5264,7 @@ function CardMailSettings({config,status,txs,onConnect,onMapChange,onDisconnect}
         h('input',{id:'card-mail-key',type:'password',value:key,onChange:e=>setKey(e.target.value),autoComplete:'off',className:inputCls})),
       h('div',{className:'flex flex-wrap items-center gap-3'},
         h('button',{type:'submit',disabled:loading,className:'rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white disabled:opacity-60'},loading?'メールを確認しています…':connected?'今すぐ確認':'接続して確認'),
-        connected&&h('button',{type:'button',onClick:()=>{if(window.confirm('自動反映をやめますか？反映済みの確定額と内訳は残り、利用からの見込みは消えます。')){onDisconnect();setUrl('');setKey('');}},className:'text-xs font-semibold text-rose-600 dark:text-rose-400'},'自動反映をやめる'))
+        connected&&h('button',{type:'button',onClick:()=>askConfirm({title:'自動反映をやめる',message:'反映済みの確定額と内訳は残り、利用からの見込みは消えます。',confirmLabel:'やめる'},()=>{onDisconnect();setUrl('');setKey('');}),className:'text-xs font-semibold text-rose-600 dark:text-rose-400'},'自動反映をやめる'))
     ),
     status.error&&h('p',{role:'alert',className:'mt-3 text-xs text-rose-700 dark:text-rose-300'},status.error),
     connected&&status.bills&&h('div',{className:'mt-4 border-t border-gray-100 dark:border-gray-700 pt-3'},
@@ -5254,41 +5302,41 @@ function PreferencesModal({onClose,dark,setDark,syncStatus,onRetry,accounts,txs,
   }
   return h('div',{className:'fixed inset-0 bg-black/50 dark:bg-black/70 z-50 flex items-end sm:items-center justify-center sm:p-4'},
     h('div',{ref:dialogRef,role:'dialog','aria-modal':'true','aria-labelledby':'preferences-title',className:'bg-white dark:bg-gray-900 rounded-t-2xl sm:rounded-2xl shadow-2xl w-full sm:max-w-xl flex flex-col overflow-hidden',style:{maxHeight:'90dvh'}},
-      h('div',{className:'flex items-center justify-between px-5 py-4 border-b border-gray-100 dark:border-gray-800'},h('h2',{id:'preferences-title',className:'font-semibold text-gray-800 dark:text-gray-100'},'設定'),h('button',{onClick:onClose,'aria-label':'設定を閉じる',className:'w-8 h-8 rounded-full text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800'},'✕')),
+      h('div',{className:'flex items-center justify-between px-5 py-4 border-b border-gray-100 dark:border-gray-800'},h('h2',{id:'preferences-title',className:'font-semibold text-gray-800 dark:text-gray-100'},'設定'),h('button',{onClick:onClose,'aria-label':'設定を閉じる',className:'w-8 h-8 rounded-full text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800'},'✕')),
       h('div',{className:'overflow-y-auto p-5 space-y-5'},
         h('section',{className:cardCls+' p-4'},
           h('h3',{className:'text-sm font-semibold text-gray-800 dark:text-gray-100 mb-3'},'表示・同期'),
           h('div',{className:'flex items-center justify-between gap-3'},h('span',{className:'text-sm text-gray-500 dark:text-gray-400'},'ダークモード'),h('button',{onClick:()=>setDark(!dark),className:'border border-gray-200 dark:border-gray-600 rounded-lg px-3 py-2 text-xs text-gray-600 dark:text-gray-300'},dark?'ライト表示にする':'ダーク表示にする')),
-          h('div',{className:'flex items-center justify-between gap-3 mt-3 pt-3 border-t border-gray-100 dark:border-gray-700'},h('div',null,h('p',{className:'text-sm text-gray-600 dark:text-gray-300'},`クラウド: ${syncStatus.state==='saving'?'保存中':syncStatus.state==='error'?'同期失敗':syncStatus.state==='offline'?'オフライン':'同期済'}`),syncStatus.message&&h('p',{className:'text-xs text-gray-400 mt-0.5 break-all'},syncStatus.message)),syncStatus.state==='error'&&h('button',{onClick:onRetry,className:'text-xs font-semibold text-rose-600 border border-rose-200 rounded-lg px-3 py-2'},'再試行'))
+          h('div',{className:'flex items-center justify-between gap-3 mt-3 pt-3 border-t border-gray-100 dark:border-gray-700'},h('div',null,h('p',{className:'text-sm text-gray-600 dark:text-gray-300'},`クラウド: ${syncStatus.state==='saving'?'保存中':syncStatus.state==='error'?'同期失敗':syncStatus.state==='offline'?'オフライン':'同期済'}`),syncStatus.message&&h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mt-0.5 break-all'},syncStatus.message)),syncStatus.state==='error'&&h('button',{onClick:onRetry,className:'text-xs font-semibold text-rose-600 border border-rose-200 rounded-lg px-3 py-2'},'再試行'))
         ),
         h('section',{className:cardCls+' p-4'},
           h('h3',{className:'text-sm font-semibold text-gray-800 dark:text-gray-100 mb-1'},'自動処理'),
-          h('p',{className:'text-xs text-gray-400 mb-3'},'アプリを開いたときに実行します。過ぎた予定は、入力した残高にいつも自動で反映されます。'),
+          h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mb-3'},'アプリを開いたときに実行します。過ぎた予定は、入力した残高にいつも自動で反映されます。'),
           [
             ['autoLoanPayments','過ぎた定期返済を自動で記録','返済日の翌日以降に、借入残高と支払口座から差し引きます（過去31日分まで）'],
             ['autoSalary','月給の予定を前月と同額で用意','来月分まで「仮」で作成します。明細が届いたら金額を直してください']
           ].map(([key,label,hint])=>h('label',{key,className:'flex items-start gap-3 py-2 first:pt-0 last:pb-0 cursor-pointer'},
             h('input',{type:'checkbox',className:'mt-1 h-4 w-4 shrink-0',checked:prefs[key]!==false,onChange:e=>onPrefs({...prefs,[key]:e.target.checked})}),
-            h('span',null,h('span',{className:'block text-sm text-gray-700 dark:text-gray-200'},label),h('span',{className:'block text-xs text-gray-400 mt-0.5'},hint))
+            h('span',null,h('span',{className:'block text-sm text-gray-700 dark:text-gray-200'},label),h('span',{className:'block text-xs text-gray-500 dark:text-gray-400 mt-0.5'},hint))
           ))
         ),
         h(CardMailSettings,{config:prefs.cardMail,status:cardMailStatus,txs,onConnect:onCardMailConnect,onMapChange:onCardMailMap,onDisconnect:onCardMailDisconnect}),
         h('section',{className:cardCls+' p-4'},
           h('h3',{className:'text-sm font-semibold text-gray-800 dark:text-gray-100 mb-1'},'残高の注意ライン'),
-          h('p',{className:'text-xs text-gray-400 mb-3'},'口座に最低限残しておきたい額です。これを下回る日を警告し、「次の給料日まで使えるお金」もこの額を残して計算します。0円ならマイナスになる日だけ警告します。'),
-          h('label',{htmlFor:'low-balance',className:'text-xs text-gray-500'},'注意ライン（円）'),h('input',{id:'low-balance',type:'number',min:'0',step:'1000',value:prefs.lowBalance,onChange:e=>onPrefs({...prefs,lowBalance:Number(e.target.value)||0}),className:inputCls})
+          h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mb-3'},'口座に最低限残しておきたい額です。これを下回る日を警告し、「次の給料日まで使えるお金」もこの額を残して計算します。0円ならマイナスになる日だけ警告します。'),
+          h('label',{htmlFor:'low-balance',className:'text-xs text-gray-500 dark:text-gray-400'},'注意ライン（円）'),h('input',{id:'low-balance',type:'number',min:'0',step:'1000',value:prefs.lowBalance,onChange:e=>onPrefs({...prefs,lowBalance:Number(e.target.value)||0}),className:inputCls})
         ),
         h('section',{className:cardCls+' p-4'},
           h('h3',{className:'text-sm font-semibold text-gray-800 dark:text-gray-100 mb-1'},'通知'),
-          h('p',{className:'text-xs text-gray-400 mb-3'},'アプリを開いたとき、残高不足や大きな支払いを通知します。'),
+          h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mb-3'},'アプリを開いたとき、残高不足や大きな支払いを通知します。'),
           h('div',{className:'grid grid-cols-2 gap-3'},
-            h('div',null,h('label',{htmlFor:'notify-days',className:'text-xs text-gray-500'},'何日前に通知'),h('input',{id:'notify-days',type:'number',min:'1',max:'30',value:prefs.notifyDays,onChange:e=>onPrefs({...prefs,notifyDays:Number(e.target.value)||7}),className:inputCls})),
-            h('div',null,h('label',{htmlFor:'large-payment',className:'text-xs text-gray-500'},'大口支払い（円）'),h('input',{id:'large-payment',type:'number',min:'0',value:prefs.largePayment,onChange:e=>onPrefs({...prefs,largePayment:Number(e.target.value)||0}),className:inputCls})),
+            h('div',null,h('label',{htmlFor:'notify-days',className:'text-xs text-gray-500 dark:text-gray-400'},'何日前に通知'),h('input',{id:'notify-days',type:'number',min:'1',max:'30',value:prefs.notifyDays,onChange:e=>onPrefs({...prefs,notifyDays:Number(e.target.value)||7}),className:inputCls})),
+            h('div',null,h('label',{htmlFor:'large-payment',className:'text-xs text-gray-500 dark:text-gray-400'},'大口支払い（円）'),h('input',{id:'large-payment',type:'number',min:'0',value:prefs.largePayment,onChange:e=>onPrefs({...prefs,largePayment:Number(e.target.value)||0}),className:inputCls})),
           ),
           h('button',{onClick:enableNotifications,className:`mt-3 w-full rounded-xl py-2.5 text-sm font-semibold ${prefs.notifications?'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300':'bg-indigo-600 text-white'}`},prefs.notifications?'通知は有効です':'通知を有効にする')
         ),
         h('section',{className:cardCls+' p-4 flex items-center justify-between gap-3'},
-          h('div',{className:'min-w-0'},h('h3',{className:'text-sm font-semibold text-gray-800 dark:text-gray-100'},'アカウント'),h('p',{className:'text-xs text-gray-400 mt-0.5 truncate'},userEmail?`${userEmail} でログイン中`:'ログイン中')),
+          h('div',{className:'min-w-0'},h('h3',{className:'text-sm font-semibold text-gray-800 dark:text-gray-100'},'アカウント'),h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mt-0.5 truncate'},userEmail?`${userEmail} でログイン中`:'ログイン中')),
           h('button',{onClick:()=>signOut().catch(()=>setMessage('ログアウトできませんでした。通信状況を確認して再試行してください。')),className:'shrink-0 text-xs font-semibold text-rose-600 border border-rose-200 dark:border-rose-800 rounded-lg px-3 py-2'},'ログアウト')
         ),
         h('section',{className:cardCls+' p-4'},
@@ -5314,9 +5362,9 @@ function loanYen(value){ return `¥${Number(value||0).toLocaleString()}`; }
 function loanDueInfo(date){
   if(!date) return null;
   const days=Math.round((parseISO(date).getTime()-todayD().getTime())/86400000);
-  if(days<0) return {label:`${Math.abs(days)}日超過`,className:'text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/30'};
-  if(days===0) return {label:'今日',className:'text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/30'};
-  if(days<=7) return {label:`あと${days}日`,className:'text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/30'};
+  if(days<0) return {label:`${Math.abs(days)}日超過`,className:'text-red-700 dark:text-red-400 bg-red-50 dark:bg-red-900/30'};
+  if(days===0) return {label:'今日',className:'text-red-700 dark:text-red-400 bg-red-50 dark:bg-red-900/30'};
+  if(days<=7) return {label:`あと${days}日`,className:'text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/30'};
   return {label:`あと${days}日`,className:'text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-gray-700/60'};
 }
 
@@ -5447,21 +5495,26 @@ function LoanManager({loans,accounts=[],txs=[],onChange,onReflectPayment,onUndoP
   }
   function removeScheduledPayment(loan,id){
     const item=(loan.scheduledPayments||[]).find(entry=>entry.id===id);
-    if(!item||!window.confirm(`${fmtDisp(item.date)} の返済予定（${loanYen(item.amount)}）を取り消しますか？`))return;
-    onChange(items=>items.map(current=>current.id===loan.id?{...current,scheduledPayments:(current.scheduledPayments||[]).filter(entry=>entry.id!==id)}:current));
-    addToast('返済予定を取り消しました');
+    if(!item)return;
+    askConfirm({title:'返済予定を取り消す',message:`${fmtDisp(item.date)} の返済予定（${loanYen(item.amount)}）を取り消しますか？`,confirmLabel:'取り消す'},()=>{
+      onChange(items=>items.map(current=>current.id===loan.id?{...current,scheduledPayments:(current.scheduledPayments||[]).filter(entry=>entry.id!==id)}:current));
+      addToast('返済予定を取り消しました');
+    });
   }
   function removePayment(loan,paymentId){
     const item=(loan.payments||[]).find(paymentItem=>paymentItem.id===paymentId);
-    if(!item||!window.confirm(`${loanYen(item.amount)}の返済記録を削除し、残高を元に戻しますか？`))return;
-    if(onUndoPayment)onUndoPayment(loan.id,paymentId);
-    onChange(items=>items.map(current=>current.id===loan.id?{...current,balance:Number(current.balance)+Number(item.principal??item.amount),payments:(current.payments||[]).filter(paymentItem=>paymentItem.id!==paymentId),
-      borrowings:(current.borrowings||[]).map(entry=>entry.settledBy===paymentId?{...entry,settled:false,settledBy:undefined}:entry)}:current));
-    addToast('返済記録を削除しました');
+    if(!item)return;
+    askConfirm({title:'返済記録を削除',message:`${loanYen(item.amount)}の返済記録を削除し、残高を元に戻しますか？`},()=>{
+      if(onUndoPayment)onUndoPayment(loan.id,paymentId);
+      onChange(items=>items.map(current=>current.id===loan.id?{...current,balance:Number(current.balance)+Number(item.principal??item.amount),payments:(current.payments||[]).filter(paymentItem=>paymentItem.id!==paymentId),
+        borrowings:(current.borrowings||[]).map(entry=>entry.settledBy===paymentId?{...entry,settled:false,settledBy:undefined}:entry)}:current));
+      addToast('返済記録を削除しました');
+    });
   }
   function removeLoan(loan){
-    if(!window.confirm(`「${loan.name}」と返済履歴を削除しますか？`))return;
-    onChange(current=>current.filter(item=>item.id!==loan.id));addToast('借入を削除しました');
+    askConfirm({title:'借入を削除',message:`「${loan.name}」と返済履歴を削除しますか？この操作は取り消せません。`},()=>{
+      onChange(current=>current.filter(item=>item.id!==loan.id));addToast('借入を削除しました');
+    });
   }
   function openDeposit(loan){
     setDepositForm({loanId:loan.id,amount:(loan.borrowings||[]).length||loan.repaymentMethod==='lumpSum'?'':String(loan.originalAmount||loan.balance||''),date:todayStr(),accountId:loan.repaymentAccountId||defaultPaymentAccount||'',additional:loan.repaymentMethod==='lumpSum',error:''});
@@ -5555,11 +5608,11 @@ function LoanManager({loans,accounts=[],txs=[],onChange,onReflectPayment,onUndoP
         ),
         h('div',{className:'sm:col-span-2'},h('label',{className:labelCls},'メモ'),h('textarea',{rows:2,className:inputCls,placeholder:'契約番号や返済条件など',value:form.notes,onChange:e=>sf('notes',e.target.value)})),
         h('div',null,h('label',{className:labelCls},'カラー'),h('div',{className:'flex gap-2 pt-1'},LOAN_COLORS.map(color=>h('button',{key:color,type:'button',onClick:()=>sf('color',color),className:`w-7 h-7 rounded-full border-2 ${form.color===color?'border-gray-900 dark:border-white scale-110':'border-transparent'}`,style:{backgroundColor:color}})))),
-        err&&h('p',{className:'sm:col-span-2 text-red-500 text-sm'},err),
+        err&&h('p',{className:'sm:col-span-2 text-red-700 dark:text-red-400 text-sm'},err),
         h('div',{className:'sm:col-span-2 flex gap-2'},h('button',{type:'submit',className:'bg-gray-900 dark:bg-white text-white dark:text-gray-900 px-5 py-2.5 rounded-xl text-sm font-semibold'},editId?'変更を保存':'借入を追加'),h('button',{type:'button',onClick:cancelForm,className:'border border-gray-200 dark:border-gray-600 px-5 py-2.5 rounded-xl text-sm text-gray-600 dark:text-gray-300'},'キャンセル'))
        ),
      ),
-      h('div',{className:'grid grid-cols-1 lg:grid-cols-2 gap-4'},loans.length===0&&h('p',{className:'text-sm text-gray-400 lg:col-span-2'},'借入がまだ登録されていません。上のボタンから登録できます。'),loans.map(loan=>{
+      h('div',{className:'grid grid-cols-1 lg:grid-cols-2 gap-4'},loans.length===0&&h('p',{className:'text-sm text-gray-500 dark:text-gray-400 lg:col-span-2'},'借入がまだ登録されていません。上のボタンから登録できます。'),loans.map(loan=>{
        const paid=(loan.payments||[]).reduce((sum,item)=>sum+Number(item.amount||0),0),progress=Number(loan.originalAmount)>0?Math.min(100,Math.round(paid/Number(loan.originalAmount)*100)):0;
        const next=loanNextPayment(loan,loans,txs,accounts),due=loanDueInfo(next?.date),status=loanRepaymentStatus(loan,txs,accounts),available=loanAvailable(loan),lumpSum=loan.repaymentMethod==='lumpSum',dues=lumpSum?lumpSumDues(loan):[];
        const used=available===null?0:Math.min(100,Math.round(Number(loan.balance)/Number(loan.creditLimit)*100));
@@ -5597,7 +5650,7 @@ function LoanManager({loans,accounts=[],txs=[],onChange,onReflectPayment,onUndoP
         status.needed&&!status.ready&&h('p',{className:'mt-3 text-xs text-amber-700 dark:text-amber-300'},status.message),
         h('div',{className:'relative mt-3'},
           h('details',{className:'group text-xs'},
-            h('summary',{className:'inline-flex cursor-pointer list-none items-center gap-1 py-2 font-semibold text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white [&::-webkit-details-marker]:hidden'},'くわしく',h('span',{'aria-hidden':true,className:'transition-transform group-open:rotate-180'},'▾')),
+            h('summary',{className:'inline-flex cursor-pointer list-none items-center gap-1 py-2 font-semibold text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white [&::-webkit-details-marker]:hidden'},'くわしく',h('span',{'aria-hidden':true,className:'transition-transform group-open:rotate-180'},'▾')),
             h('dl',{className:'space-y-1.5 pb-1 pt-4'},details.map(([label,value])=>h('div',{key:label,className:'flex gap-3'},h('dt',{className:'w-24 flex-shrink-0 text-gray-500 dark:text-gray-400'},label),h('dd',{className:'min-w-0 flex-1 whitespace-pre-wrap break-words tabular-nums text-gray-800 dark:text-gray-200'},value))))),
           h('button',{type:'button',onClick:()=>startQuickPayment(loan),className:'absolute right-0 top-0 rounded-lg bg-emerald-50 dark:bg-emerald-900/20 px-3.5 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/40'},'返済する')),
         depositForm?.loanId===loan.id&&h('form',{onSubmit:saveDeposit,className:'mt-3 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/60 dark:bg-sky-950/20 p-3 space-y-3'},
@@ -5607,7 +5660,7 @@ function LoanManager({loans,accounts=[],txs=[],onChange,onReflectPayment,onUndoP
             h('div',null,h('label',{htmlFor:`deposit-account-${loan.id}`,className:labelCls},'入金する口座'),h('select',{id:`deposit-account-${loan.id}`,className:selectCls,value:depositForm.accountId,onChange:e=>setDepositForm(current=>({...current,accountId:e.target.value,error:''}))},h('option',{value:''},'口座を選択'),accounts.map(account=>h('option',{key:account.id,value:account.id},account.name)))),
             h('div',null,h('label',{htmlFor:`deposit-date-${loan.id}`,className:labelCls},'入金日'),h('input',{id:`deposit-date-${loan.id}`,type:'date',className:inputCls,value:depositForm.date,onChange:e=>setDepositForm(current=>({...current,date:e.target.value,error:''}))}))
           ),
-          h('label',{className:'flex items-start gap-2 text-xs text-gray-600 dark:text-gray-300'},h('input',{type:'checkbox',className:'mt-0.5',checked:depositForm.additional,onChange:e=>setDepositForm(current=>({...current,additional:e.target.checked}))}),h('span',null,'追加で借りた（借入残高も増やす）',h('span',{className:'block text-gray-400'},'登録済みの借入の入金だけならチェック不要です'))),
+          h('label',{className:'flex items-start gap-2 text-xs text-gray-600 dark:text-gray-300'},h('input',{type:'checkbox',className:'mt-0.5',checked:depositForm.additional,onChange:e=>setDepositForm(current=>({...current,additional:e.target.checked}))}),h('span',null,'追加で借りた（借入残高も増やす）',h('span',{className:'block text-gray-500 dark:text-gray-400'},'登録済みの借入の入金だけならチェック不要です'))),
           depositForm.additional&&h('p',{className:'text-xs text-gray-600 dark:text-gray-300'},
             loanAvailable(loan)!==null?`空き枠 ${loanYen(loanAvailable(loan))}`:'',
             loan.repaymentMethod==='lumpSum'&&validTxDate(depositForm.date)?`${loanAvailable(loan)!==null?' ・ ':''}${fmtDisp(cardPaymentDate(depositForm.date,loan.closingDay,loan.paymentDay))}に一括返済（利息 約${loanYen(loanInterest(Number(depositForm.amount)||0,loan.interestRate,daysBetween(depositForm.date,cardPaymentDate(depositForm.date,loan.closingDay,loan.paymentDay))))}）`:''),
@@ -5618,16 +5671,16 @@ function LoanManager({loans,accounts=[],txs=[],onChange,onReflectPayment,onUndoP
     })),
     scheduledRows.length>0&&h('section',{className:cardCls+' p-5'},
       h('h2',{className:'text-base font-semibold text-gray-800 dark:text-gray-100'},'返済予定'),
-      h('p',{className:'text-xs text-gray-400 mt-1'},'残高表に予定として入っています。日付が過ぎると返済履歴に記録し、借入残高を減らします。'),
+      h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mt-1'},'残高表に予定として入っています。日付が過ぎると返済履歴に記録し、借入残高を減らします。'),
       h('ul',{className:'mt-3 divide-y divide-gray-100 dark:divide-gray-700'},scheduledRows.map(item=>h('li',{key:item.id,className:'flex flex-wrap items-center justify-between gap-2 py-2 text-sm'},
-        h('span',{className:'text-gray-700 dark:text-gray-200'},`${fmtDisp(item.date)} ${item.loan.name}`,h('span',{className:'ml-2 text-xs text-gray-400'},`${accounts.find(account=>account.id===item.accountId)?.name||'口座未設定'}から${item.note?`・${item.note}`:''}`)),
+        h('span',{className:'text-gray-700 dark:text-gray-200'},`${fmtDisp(item.date)} ${item.loan.name}`,h('span',{className:'ml-2 text-xs text-gray-500 dark:text-gray-400'},`${accounts.find(account=>account.id===item.accountId)?.name||'口座未設定'}から${item.note?`・${item.note}`:''}`)),
         h('span',{className:'flex items-center gap-3'},h('span',{className:'font-semibold tabular-nums text-gray-800 dark:text-gray-100'},loanYen(item.amount)),
-          h('button',{type:'button',onClick:()=>removeScheduledPayment(item.loan,item.id),className:'text-xs text-red-500 hover:underline'},'取消'))
+          h('button',{type:'button',onClick:()=>removeScheduledPayment(item.loan,item.id),className:'text-xs text-red-700 dark:text-red-400 hover:underline'},'取消'))
       )))
     ),
     paymentRows.length>0&&h('section',{className:cardCls+' overflow-hidden'},
-      h('div',{className:'px-5 py-4 border-b border-gray-100 dark:border-gray-700 flex items-center justify-between'},h('div',null,h('h2',{className:'text-base font-semibold text-gray-800 dark:text-gray-100'},'返済履歴'),h('p',{className:'text-xs text-gray-400 mt-1'},'新しい返済から順に表示')),h('span',{className:'text-xs text-gray-400'},`${paymentRows.length}件`)),
-      h('div',{className:'overflow-x-auto'},h('table',{className:'w-full text-sm'},h('thead',{className:'bg-gray-50 dark:bg-gray-700/50 text-gray-500 text-xs'},h('tr',null,h('th',{className:'text-left px-5 py-3'},'日付'),h('th',{className:'text-left px-5 py-3'},'借入'),h('th',{className:'text-right px-5 py-3'},'返済額'),h('th',{className:'text-left px-5 py-3'},'メモ'),h('th',{className:'px-5 py-3'}))),h('tbody',{className:'divide-y divide-gray-100 dark:divide-gray-700'},paymentRows.map(item=>{const loan=loans.find(current=>current.id===item.loanId);return h('tr',{key:item.id},h('td',{className:'px-5 py-3 text-gray-500 whitespace-nowrap'},fmtDisp(item.paidAt)),h('td',{className:'px-5 py-3 font-medium text-gray-700 dark:text-gray-200'},item.loanName),h('td',{className:'px-5 py-3 text-right font-semibold text-emerald-600 whitespace-nowrap'},loanYen(item.amount)),h('td',{className:'px-5 py-3 text-gray-500'},item.note||'—',onReflectPayment&&h('div',{className:'mt-2 flex flex-wrap items-center gap-2'},reflectedPayment(loanPaymentId(item.loanId,item.id))?h('span',{className:'text-xs text-emerald-600'},'残高表に反映済み'):h(React.Fragment,null,h('select',{className:selectCls+' text-xs',value:historyAccounts[item.id]||loan?.repaymentAccountId||defaultPaymentAccount,onChange:e=>setHistoryAccounts(current=>({...current,[item.id]:e.target.value})), 'aria-label':`${item.loanName} ${item.paidAt}の支払口座`},h('option',{value:''},'支払口座を選択'),accounts.map(account=>h('option',{key:account.id,value:account.id},account.name))),h('button',{type:'button',className:'text-xs text-indigo-600 font-semibold whitespace-nowrap',onClick:()=>{const accountId=historyAccounts[item.id]||loan?.repaymentAccountId||defaultPaymentAccount;const account=accounts.find(entry=>entry.id===accountId);if(!account){addToast('支払口座を選択してください','error');return;}setReflectTarget({loanId:item.loanId,paymentId:item.id,accountId,accountName:account.name,amount:item.amount});}},'残高表へ反映')))),h('td',{className:'px-5 py-3 text-right'},loan&&h('button',{onClick:()=>removePayment(loan,item.id),className:'text-xs text-red-500 hover:underline'},'削除')))})))
+      h('div',{className:'px-5 py-4 border-b border-gray-100 dark:border-gray-700 flex items-center justify-between'},h('div',null,h('h2',{className:'text-base font-semibold text-gray-800 dark:text-gray-100'},'返済履歴'),h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mt-1'},'新しい返済から順に表示')),h('span',{className:'text-xs text-gray-500 dark:text-gray-400'},`${paymentRows.length}件`)),
+      h('div',{className:'overflow-x-auto'},h('table',{className:'w-full text-sm'},h('thead',{className:'bg-gray-50 dark:bg-gray-700/50 text-gray-500 dark:text-gray-400 text-xs'},h('tr',null,h('th',{className:'text-left px-5 py-3'},'日付'),h('th',{className:'text-left px-5 py-3'},'借入'),h('th',{className:'text-right px-5 py-3'},'返済額'),h('th',{className:'text-left px-5 py-3'},'メモ'),h('th',{className:'px-5 py-3'}))),h('tbody',{className:'divide-y divide-gray-100 dark:divide-gray-700'},paymentRows.map(item=>{const loan=loans.find(current=>current.id===item.loanId);return h('tr',{key:item.id},h('td',{className:'px-5 py-3 text-gray-500 dark:text-gray-400 whitespace-nowrap'},fmtDisp(item.paidAt)),h('td',{className:'px-5 py-3 font-medium text-gray-700 dark:text-gray-200'},item.loanName),h('td',{className:'px-5 py-3 text-right font-semibold text-emerald-700 dark:text-emerald-400 whitespace-nowrap'},loanYen(item.amount)),h('td',{className:'px-5 py-3 text-gray-500 dark:text-gray-400'},item.note||'—',onReflectPayment&&h('div',{className:'mt-2 flex flex-wrap items-center gap-2'},reflectedPayment(loanPaymentId(item.loanId,item.id))?h('span',{className:'text-xs text-emerald-700 dark:text-emerald-400'},'残高表に反映済み'):h(React.Fragment,null,h('select',{className:selectCls+' text-xs',value:historyAccounts[item.id]||loan?.repaymentAccountId||defaultPaymentAccount,onChange:e=>setHistoryAccounts(current=>({...current,[item.id]:e.target.value})), 'aria-label':`${item.loanName} ${item.paidAt}の支払口座`},h('option',{value:''},'支払口座を選択'),accounts.map(account=>h('option',{key:account.id,value:account.id},account.name))),h('button',{type:'button',className:'text-xs text-indigo-600 font-semibold whitespace-nowrap',onClick:()=>{const accountId=historyAccounts[item.id]||loan?.repaymentAccountId||defaultPaymentAccount;const account=accounts.find(entry=>entry.id===accountId);if(!account){addToast('支払口座を選択してください','error');return;}setReflectTarget({loanId:item.loanId,paymentId:item.id,accountId,accountName:account.name,amount:item.amount});}},'残高表へ反映')))),h('td',{className:'px-5 py-3 text-right'},loan&&h('button',{onClick:()=>removePayment(loan,item.id),className:'text-xs text-red-700 dark:text-red-400 hover:underline'},'削除')))})))
     ))
   );
 }
@@ -5715,7 +5768,7 @@ function BuyCalculator({fxRate,onAddToWatchlist}){
   const change=quote?.prevClose?(quote.price-quote.prevClose)/quote.prevClose*100:null;
   return h('section',{className:cardCls+' p-5'},
     h('h3',{className:'font-semibold text-gray-800 dark:text-gray-100'},'米国株は何株買える？'),
-    h('p',{className:'text-xs text-gray-400 mt-1 mb-4'},'ティッカーと予算（円またはドル）から、時価で買える株数を計算します（手数料・税は含みません）'),
+    h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mt-1 mb-4'},'ティッカーと予算（円またはドル）から、時価で買える株数を計算します（手数料・税は含みません）'),
     h('form',{onSubmit:lookup,className:'grid grid-cols-2 sm:grid-cols-[1fr_1fr_auto] gap-3 items-end'},
       h('div',null,h('label',{htmlFor:'buy-ticker',className:labelCls},'ティッカー'),h('input',{id:'buy-ticker',className:inputCls,placeholder:'例: AAPL',value:form.ticker,onChange:e=>sf('ticker',e.target.value),autoCapitalize:'characters'})),
       h('div',null,h('label',{htmlFor:'buy-budget',className:labelCls},'予算'),h('div',{className:'flex gap-2'},
@@ -5727,14 +5780,14 @@ function BuyCalculator({fxRate,onAddToWatchlist}){
     error&&h('p',{className:'mt-3 text-sm text-rose-600'},error),
     quote&&h('div',{className:'mt-4 rounded-xl bg-gray-50 dark:bg-gray-900/40 p-4 space-y-3'},
       h('div',{className:'flex flex-wrap items-baseline justify-between gap-2'},
-        h('div',null,h('p',{className:'font-semibold text-gray-800 dark:text-gray-100'},`${quote.name||quote.ticker}`),h('p',{className:'text-xs text-gray-400'},`${quote.yahoo}・${quote.checkedAt.toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})} 取得${quote.stale?'（キャッシュ）':''}`)),
+        h('div',null,h('p',{className:'font-semibold text-gray-800 dark:text-gray-100'},`${quote.name||quote.ticker}`),h('p',{className:'text-xs text-gray-500 dark:text-gray-400'},`${quote.yahoo}・${quote.checkedAt.toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})} 取得${quote.stale?'（キャッシュ）':''}`)),
         h('div',{className:'text-right'},h('p',{className:'text-xl font-bold tabular-nums text-gray-900 dark:text-gray-100'},usd(quote.price)),
-          change!==null&&h('p',{className:`text-xs tabular-nums ${change>=0?'text-emerald-600':'text-rose-500'}`},`前日比 ${change>=0?'+':''}${change.toFixed(2)}%`),
-          result?.priceYen&&h('p',{className:'text-xs text-gray-400 tabular-nums'},`≒ ${yen(result.priceYen)}（1ドル ${quote.fxRate.toFixed(2)}円）`))
+          change!==null&&h('p',{className:`text-xs tabular-nums ${change>=0?'text-emerald-700 dark:text-emerald-400':'text-rose-600 dark:text-rose-400'}`},`前日比 ${change>=0?'+':''}${change.toFixed(2)}%`),
+          result?.priceYen&&h('p',{className:'text-xs text-gray-500 dark:text-gray-400 tabular-nums'},`≒ ${yen(result.priceYen)}（1ドル ${quote.fxRate.toFixed(2)}円）`))
       ),
       !result&&h('p',{className:'text-sm text-amber-700'},'為替レートを取得できないため円の予算では計算できません。予算をドルに切り替えてください'),
       result&&budget>0&&h('div',{className:'rounded-lg bg-white dark:bg-gray-800 p-3'},
-        h('p',{className:'text-xs text-gray-400'},'買える株数'),
+        h('p',{className:'text-xs text-gray-500 dark:text-gray-400'},'買える株数'),
         h('p',{className:'text-2xl font-bold tabular-nums text-gray-900 dark:text-gray-100'},`${result.quantity.toLocaleString()}株`),
         h('p',{className:'text-xs text-gray-500 dark:text-gray-400 tabular-nums'},`約 ${money(result.cost)}・残り ${money(result.rest)}`),
         result.quantity===0&&h('p',{className:'text-xs text-amber-700 mt-1'},`あと ${money(result.unitCost-budget)} で1株買えます`)
@@ -5869,7 +5922,7 @@ function InvestmentView({data,onReload,onStocksChange,onOpenFull}){
   const totalPL=missingValue?null:spotValue-spotCost;
   const dayPL=rows.some(row=>row.day===null)?null:rows.reduce((sum,row)=>sum+row.day,0);
   const approximate=rows.some(row=>!row.live)||rows.some(row=>row.currency==='USD')&&!fxInfo.checkedAt;
-  const checkedTime=value=>value?new Date(value).toLocaleString('ja-JP'):'時刻不明';
+  const shortTime=value=>value?new Date(value).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'numeric',minute:'2-digit'}):'';
   const sortedRows=[...rows].sort((a,b)=>(b.value||0)-(a.value||0));
   const marketLabel={JP:'日本株',US:'米国株',FUND:'投資信託',CRYPTO:'暗号資産'};
   const formatPrice=row=>row.price?(row.currency==='USD'?`$${row.price.toLocaleString('en-US',{maximumFractionDigits:4})}`:`¥${row.price.toLocaleString('ja-JP',{maximumFractionDigits:4})}`):'—';
@@ -5901,20 +5954,18 @@ function InvestmentView({data,onReload,onStocksChange,onOpenFull}){
       onConfirm:deleteHolding,
       onCancel:()=>setDeleteTarget(null)
     }),
-    h('div',{className:'flex flex-wrap items-end justify-between gap-3'},
-      h('div',null,h('h2',{className:'text-xl font-bold text-gray-900 dark:text-gray-100'},'投資'),h('p',{className:'text-sm text-gray-400 mt-1'},'株式・投資信託・暗号資産をまとめて確認')),
+    h('div',{className:'flex flex-wrap items-center justify-end gap-2'},
       h('div',{className:'flex flex-wrap items-center gap-2'},
         h('button',{onClick:startAdd,className:'rounded-xl bg-slate-900 dark:bg-white px-4 py-2 text-xs font-semibold text-white dark:text-slate-900'},'＋ 銘柄を追加'),
-        h('button',{onClick:()=>{onReload&&onReload();refreshPrices();},disabled:priceLoading,className:'rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-3.5 py-2 text-xs font-semibold text-gray-600 dark:text-gray-300 disabled:opacity-50'},priceLoading?'更新中…':'価格を更新'),
-        h('a',{href:INVESTMENT_FULL_SRC,target:'_blank',rel:'noopener noreferrer',className:'rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-3.5 py-2 text-xs font-semibold text-gray-600 dark:text-gray-300'},'詳細管理 ↗')
+        h('button',{onClick:()=>{onReload&&onReload();refreshPrices();},disabled:priceLoading,className:'rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-3.5 py-2 text-xs font-semibold text-gray-600 dark:text-gray-300 disabled:opacity-50'},priceLoading?'更新中…':'価格を更新')
       )
     ),
-    data?.error&&h('div',{className:'rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700'},data.error),
-    priceError&&h('div',{className:'rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700'},priceError+'。保存済みデータを表示しています。'),
+    data?.error&&h('div',{role:'alert',className:'rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 px-4 py-3 text-xs text-amber-800 dark:text-amber-300'},data.error),
+    priceError&&h('div',{role:'status',className:'rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 px-4 py-3 text-xs text-amber-800 dark:text-amber-300'},priceError+'。前回の価格で表示しています。'),
     showEditor&&h('section',{className:cardCls+' p-5 sm:p-6'},
       h('div',{className:'flex items-start justify-between gap-4 mb-5'},
-        h('div',null,h('h3',{className:'font-semibold text-gray-800 dark:text-gray-100'},editId?'銘柄を編集':'銘柄を追加'),h('p',{className:'text-xs text-gray-400 mt-1'},'ここでの変更は株式管理アプリにも反映されます。')),
-        h('button',{type:'button',onClick:closeEditor,className:'text-sm text-gray-400 hover:text-gray-700 dark:hover:text-gray-200','aria-label':'閉じる'},'✕')
+        h('div',null,h('h3',{className:'font-semibold text-gray-800 dark:text-gray-100'},editId?'銘柄を編集':'銘柄を追加'),h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mt-1'},'ここでの変更は株式管理アプリにも反映されます。')),
+        h('button',{type:'button',onClick:closeEditor,className:'text-sm text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200','aria-label':'閉じる'},'✕')
       ),
       h('form',{onSubmit:saveHolding,className:'grid sm:grid-cols-2 lg:grid-cols-4 gap-4'},
         h('div',null,h('label',{className:labelCls},'資産区分'),h('select',{className:inputCls,value:form.market,onChange:e=>setForm(current=>({...current,market:e.target.value}))},h('option',{value:'JP'},'日本株'),h('option',{value:'US'},'米国株'),h('option',{value:'FUND'},'投資信託'),h('option',{value:'CRYPTO'},'暗号資産'))),
@@ -5927,8 +5978,8 @@ function InvestmentView({data,onReload,onStocksChange,onOpenFull}){
         form.market==='CRYPTO'&&h('div',null,h('label',{className:labelCls},'取得単価の通貨'),h('select',{className:inputCls,value:form.avgCurrency==='JPY'?'JPY':'USD',onChange:e=>setForm(current=>({...current,avgCurrency:e.target.value}))},h('option',{value:'USD'},'米ドル'),h('option',{value:'JPY'},'円'))),
         h('div',{className:'sm:col-span-2'},h('label',{className:labelCls},'セクター'),h('input',{className:inputCls,placeholder:'例: 自動車・輸送機',value:form.sector,onChange:e=>setForm(current=>({...current,sector:e.target.value}))})),
         h('div',{className:'sm:col-span-2'},h('label',{className:labelCls},'メモ'),h('input',{className:inputCls,placeholder:'任意',value:form.note,onChange:e=>setForm(current=>({...current,note:e.target.value}))})),
-        form.market==='FUND'&&h('p',{className:'sm:col-span-2 lg:col-span-4 text-xs text-gray-400'},'投資信託は保有口数と、基準価額と同じ1万口あたりの平均取得価格（例: 25432）を入力してください。'),
-        formError&&h('p',{className:'sm:col-span-2 lg:col-span-4 text-sm text-rose-500'},formError),
+        form.market==='FUND'&&h('p',{className:'sm:col-span-2 lg:col-span-4 text-xs text-gray-500 dark:text-gray-400'},'投資信託は保有口数と、基準価額と同じ1万口あたりの平均取得価格（例: 25432）を入力してください。'),
+        formError&&h('p',{className:'sm:col-span-2 lg:col-span-4 text-sm text-rose-600 dark:text-rose-400'},formError),
         h('div',{className:'sm:col-span-2 lg:col-span-4 flex justify-end gap-2 pt-1'},
           h('button',{type:'button',onClick:closeEditor,className:'rounded-xl border border-gray-200 dark:border-gray-700 px-4 py-2.5 text-sm font-semibold text-gray-600 dark:text-gray-300'},'キャンセル'),
           h('button',{type:'submit',className:'rounded-xl bg-slate-900 dark:bg-white px-5 py-2.5 text-sm font-semibold text-white dark:text-slate-900'},editId?'更新する':'追加する')
@@ -5936,44 +5987,41 @@ function InvestmentView({data,onReload,onStocksChange,onOpenFull}){
       )
     ),
     stocks.length===0
-      ?h('section',{className:cardCls+' px-6 py-14 text-center'},h('div',{className:'text-3xl mb-3'},'📈'),h('h3',{className:'font-semibold text-gray-800 dark:text-gray-100'},'保有銘柄がありません'),h('p',{className:'text-sm text-gray-400 mt-1 mb-5'},'最初の銘柄を登録すると、資産全体に自動で反映されます。'),h('button',{onClick:startAdd,className:'inline-flex rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 px-5 py-2.5 text-sm font-semibold'},'最初の銘柄を追加'))
+      ?h('section',{className:cardCls+' px-6 py-14 text-center'},h('div',{className:'text-3xl mb-3'},'📈'),h('h3',{className:'font-semibold text-gray-800 dark:text-gray-100'},'保有銘柄がありません'),h('p',{className:'text-sm text-gray-500 dark:text-gray-400 mt-1 mb-5'},'最初の銘柄を登録すると、資産全体に自動で反映されます。'),h('button',{onClick:startAdd,className:'inline-flex rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 px-5 py-2.5 text-sm font-semibold'},'最初の銘柄を追加'))
       :h(React.Fragment,null,
         h('div',{className:'grid grid-cols-2 lg:grid-cols-4 gap-3'},
           [
             ['投資資産',totalValue===null?'—':`¥${Math.round(totalValue).toLocaleString()}`,'text-gray-900 dark:text-gray-100'],
-            ['含み損益',totalPL===null?'—':`${totalPL>=0?'+':'-'}¥${Math.abs(Math.round(totalPL)).toLocaleString()}`,totalPL>=0?'text-emerald-600 dark:text-emerald-400':'text-rose-500'],
-            ['本日損益',dayPL===null?'—':`${dayPL>=0?'+':'-'}¥${Math.abs(Math.round(dayPL)).toLocaleString()}`,dayPL>=0?'text-emerald-600 dark:text-emerald-400':'text-rose-500'],
+            ['含み損益',totalPL===null?'—':`${totalPL>=0?'+':'-'}¥${Math.abs(Math.round(totalPL)).toLocaleString()}`,totalPL>=0?'text-emerald-700 dark:text-emerald-400':'text-rose-600 dark:text-rose-400'],
+            ['本日損益',dayPL===null?'—':`${dayPL>=0?'+':'-'}¥${Math.abs(Math.round(dayPL)).toLocaleString()}`,dayPL>=0?'text-emerald-700 dark:text-emerald-400':'text-rose-600 dark:text-rose-400'],
             ['保有銘柄',`${stocks.length}銘柄`,'text-gray-900 dark:text-gray-100']
-          ].map(([label,value,color])=>h('section',{key:label,className:cardCls+' p-4 sm:p-5'},h('p',{className:'text-xs text-gray-400 mb-2'},label),h('p',{className:`text-lg sm:text-2xl font-bold tabular-nums ${color}`},value)))
+          ].map(([label,value,color])=>h('section',{key:label,className:cardCls+' p-4 sm:p-5'},h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mb-2'},label),h('p',{className:`text-lg sm:text-2xl font-bold tabular-nums ${color}`},value)))
         ),
         h('p',{className:'text-xs text-gray-500 dark:text-gray-400'},
-          approximate?'保存値などを含む概算です。':'API価格による概算です。',
-          ` 価格の確認: ${checkedTime(priceCheckedAt)}。`,
-          ` USD/JPY: ${fxInfo.rate?fxInfo.rate.toFixed(2)+'円':'未取得'}（${fxInfo.checkedAt?'確認 '+checkedTime(fxInfo.checkedAt):'保存値・取得時刻不明'}）。`,
-          missingValue&&'価格または為替がない銘柄は合計を表示していません。'
+          [approximate?'前回の価格を含む概算':'概算',priceCheckedAt&&`${shortTime(priceCheckedAt)} 時点`,fxInfo.rate?`1ドル ${fxInfo.rate.toFixed(2)}円${fxInfo.checkedAt?'':'（前回）'}`:rows.some(row=>row.currency==='USD')&&'ドル円は未取得'].filter(Boolean).join('・'),
+          missingValue&&'。価格か為替がない銘柄があるので、合計は出していません'
         ),
         chartPoints&&h('section',{className:cardCls+' p-5'},
-          h('div',{className:'flex items-center justify-between mb-4'},h('div',null,h('h3',{className:'font-semibold text-gray-800 dark:text-gray-100'},'資産推移'),h('p',{className:'text-xs text-gray-400 mt-1'},`直近${Math.min(60,log.length)}記録`)),latestLog&&h('span',{className:'text-xs text-gray-400'},latestLog.date)),
-          h('svg',{viewBox:'0 0 100 100',preserveAspectRatio:'none',className:'w-full h-28 overflow-visible','aria-label':'投資資産の推移グラフ'},
-            h('defs',null,h('linearGradient',{id:'investmentFill',x1:'0',y1:'0',x2:'0',y2:'1'},h('stop',{offset:'0%',stopColor:'#0f172a',stopOpacity:'0.18'}),h('stop',{offset:'100%',stopColor:'#0f172a',stopOpacity:'0'}))),
+          h('div',{className:'flex items-center justify-between mb-4'},h('div',null,h('h3',{className:'font-semibold text-gray-800 dark:text-gray-100'},'資産推移'),h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mt-1'},`直近${Math.min(60,log.length)}記録`)),latestLog&&h('span',{className:'text-xs text-gray-500 dark:text-gray-400'},latestLog.date)),
+          h('svg',{viewBox:'0 0 100 100',preserveAspectRatio:'none',className:'w-full h-28 overflow-visible text-slate-900 dark:text-emerald-400',role:'img','aria-label':'投資資産の推移グラフ'},
+            h('defs',null,h('linearGradient',{id:'investmentFill',x1:'0',y1:'0',x2:'0',y2:'1'},h('stop',{offset:'0%',stopColor:'currentColor',stopOpacity:'0.18'}),h('stop',{offset:'100%',stopColor:'currentColor',stopOpacity:'0'}))),
             h('polyline',{points:`0,100 ${chartPoints} 100,100`,fill:'url(#investmentFill)',stroke:'none'}),
-            h('polyline',{points:chartPoints,fill:'none',stroke:'#0f172a',strokeWidth:'2',vectorEffect:'non-scaling-stroke',strokeLinecap:'round',strokeLinejoin:'round'})
+            h('polyline',{points:chartPoints,fill:'none',stroke:'currentColor',strokeWidth:'2',vectorEffect:'non-scaling-stroke',strokeLinecap:'round',strokeLinejoin:'round'})
           )
         ),
         h('section',{className:cardCls+' overflow-hidden'},
-          h('div',{className:'px-5 py-4 border-b border-gray-100 dark:border-gray-700 flex items-center justify-between'},h('div',null,h('h3',{className:'font-semibold text-gray-800 dark:text-gray-100'},'保有銘柄'),h('p',{className:'text-xs text-gray-400 mt-1'},`USD/JPY ${fxInfo.rate?fxInfo.rate.toFixed(2)+'円':'未取得'}`)),priceLoading&&h('span',{className:'text-xs text-gray-400'},'価格取得中…')),
+          h('div',{className:'px-5 py-4 border-b border-gray-100 dark:border-gray-700 flex items-center justify-between'},h('h3',{className:'font-semibold text-gray-800 dark:text-gray-100'},'保有銘柄'),priceLoading&&h('span',{className:'text-xs text-gray-500 dark:text-gray-400'},'価格取得中…')),
           h('div',{className:'overflow-x-auto'},h('table',{className:'w-full text-sm'},
-            h('thead',{className:'bg-gray-50 dark:bg-gray-900/60 text-gray-500 dark:text-gray-400 text-xs'},h('tr',null,['銘柄','区分','数量','現在値','評価額','損益','操作'].map((label,i)=>h('th',{key:label,className:`px-4 py-3 font-medium whitespace-nowrap ${i>=2?'text-right':'text-left'}`},label)))),
+            h('thead',{className:'bg-gray-50 dark:bg-gray-900/60 text-gray-500 dark:text-gray-400 text-xs'},h('tr',null,['銘柄','区分','数量','現在値','評価額','損益',''].map((label,i)=>h('th',{key:label||'menu','aria-label':label||'操作',className:`px-4 py-3 font-medium whitespace-nowrap ${i>=2?'text-right':'text-left'}`},label)))),
             h('tbody',{className:'divide-y divide-gray-100 dark:divide-gray-700'},sortedRows.map(row=>h('tr',{key:row.id,className:'hover:bg-gray-50 dark:hover:bg-gray-800/60'},
-              h('td',{className:'px-4 py-3 min-w-[170px]'},h('p',{className:'font-semibold text-gray-800 dark:text-gray-100'},row.name||row.ticker),h('p',{className:'text-xs text-gray-400 mt-0.5'},row.sector?`${row.ticker} · ${row.sector}`:row.ticker)),
-              h('td',{className:'px-4 py-3 text-xs text-gray-500 whitespace-nowrap'},marketLabel[row.market]||row.market,row.tradeType==='margin'&&h('span',{className:'ml-1 text-amber-600'},'・信用')),
+              h('td',{className:'px-4 py-3 min-w-[170px]'},h('p',{className:'font-semibold text-gray-800 dark:text-gray-100'},row.name||row.ticker),h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mt-0.5'},row.sector?`${row.ticker} · ${row.sector}`:row.ticker)),
+              h('td',{className:'px-4 py-3 text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap'},marketLabel[row.market]||row.market,row.tradeType==='margin'&&h('span',{className:'ml-1 text-amber-700 dark:text-amber-400'},'・信用')),
               h('td',{className:'px-4 py-3 text-right text-gray-600 dark:text-gray-300 tabular-nums'},Number(row.quantity||0).toLocaleString()),
-              h('td',{className:'px-4 py-3 text-right text-gray-600 dark:text-gray-300 tabular-nums whitespace-nowrap'},formatPrice(row),h('div',{className:`text-[11px] ${row.live?'text-gray-400':'text-amber-600 dark:text-amber-400'}`},row.live?`API確認 ${checkedTime(priceCheckedAt)}`:row.priceSource==='APIキャッシュ'?`概算・APIキャッシュ ${checkedTime(priceCheckedAt)}`:`概算・保存値 ${checkedTime(row.lastFetched)}`)),
+              h('td',{className:'px-4 py-3 text-right text-gray-600 dark:text-gray-300 tabular-nums whitespace-nowrap'},formatPrice(row),h('div',{className:`text-[11px] ${row.live?'text-gray-500 dark:text-gray-400':'text-amber-700 dark:text-amber-400'}`},row.live?shortTime(priceCheckedAt):row.priceSource==='APIキャッシュ'?`少し前の価格 ${shortTime(priceCheckedAt)}`:`前回の価格 ${shortTime(row.lastFetched)}`)),
               h('td',{className:'px-4 py-3 text-right font-semibold text-gray-800 dark:text-gray-100 tabular-nums whitespace-nowrap'},row.value!==null?`¥${Math.round(row.value).toLocaleString()}`:'—'),
-              h('td',{className:`px-4 py-3 text-right font-semibold tabular-nums whitespace-nowrap ${row.pl===null||row.pl>=0?'text-emerald-600 dark:text-emerald-400':'text-rose-500'}`},row.pl!==null?`${row.pl>=0?'+':'-'}¥${Math.abs(Math.round(row.pl)).toLocaleString()} (${row.plPct>=0?'+':''}${row.plPct.toFixed(1)}%)`:'—'),
+              h('td',{className:`px-4 py-3 text-right font-semibold tabular-nums whitespace-nowrap ${row.pl===null||row.pl>=0?'text-emerald-700 dark:text-emerald-400':'text-rose-600 dark:text-rose-400'}`},row.pl!==null?`${row.pl>=0?'+':'-'}¥${Math.abs(Math.round(row.pl)).toLocaleString()} (${row.plPct>=0?'+':''}${row.plPct.toFixed(1)}%)`:'—'),
               h('td',{className:'px-4 py-3 text-right whitespace-nowrap'},
-                h('button',{onClick:()=>startEdit(row),className:'text-xs font-semibold text-gray-500 hover:text-gray-900 dark:hover:text-white mr-3'},'編集'),
-                h('button',{onClick:()=>setDeleteTarget(row),className:'text-xs font-semibold text-rose-500 hover:text-rose-700'},'削除')
+                h(RowMenu,{label:`${row.name||row.ticker}のその他の操作`,items:[{label:'編集',run:()=>startEdit(row)},{label:'削除',danger:true,run:()=>setDeleteTarget(row)}]})
               )
             )))
           ))
@@ -5981,17 +6029,17 @@ function InvestmentView({data,onReload,onStocksChange,onOpenFull}){
       ),
     h('section',{className:cardCls+' p-5','aria-labelledby':'summary-watchlist-title'},
       h('div',{className:'flex flex-wrap items-center justify-between gap-2 mb-3'},
-        h('div',null,h('h3',{id:'summary-watchlist-title',className:'font-semibold text-gray-800 dark:text-gray-100'},'⭐ 気になる銘柄'),h('p',{className:'text-xs text-gray-400 mt-1'},watchlist.length?`${watchlist.length}件・メモした日からの値動き`:'まだありません')),
+        h('div',null,h('h3',{id:'summary-watchlist-title',className:'font-semibold text-gray-800 dark:text-gray-100'},'⭐ 気になる銘柄'),h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mt-1'},watchlist.length?`${watchlist.length}件・メモした日からの値動き`:'まだありません')),
         onOpenFull&&h('button',{type:'button',onClick:onOpenFull,className:'rounded-lg border border-gray-200 dark:border-gray-700 px-3 py-1.5 text-xs font-semibold text-gray-600 dark:text-gray-300'},watchlist.length?'完全管理で追加・編集':'完全管理でメモを追加')
       ),
       watchlist.length===0
         ?h('p',{className:'text-sm text-gray-500 dark:text-gray-400'},'完全管理の「⭐ 気になる銘柄」で「+ メモを追加」から登録すると、ここにも表示されます。')
         :h('div',{className:'grid gap-3 sm:grid-cols-2 xl:grid-cols-3'},watchRows.map(item=>h('article',{key:item.id,className:'rounded-xl border border-gray-100 dark:border-gray-700 bg-gray-50/60 dark:bg-gray-900/40 p-3'},
           h('div',{className:'flex items-start justify-between gap-2'},
-            h('div',{className:'min-w-0'},h('p',{className:'font-semibold text-gray-800 dark:text-gray-100'},item.ticker,h('span',{className:'ml-1.5 text-[11px] font-normal text-gray-400'},marketLabel[item.market]||item.market)),h('p',{className:'text-xs text-gray-500 dark:text-gray-400 truncate'},item.name)),
-            h('div',{className:'text-right shrink-0'},h('p',{className:'font-semibold tabular-nums text-gray-800 dark:text-gray-100'},item.price>0?formatPrice({price:item.price,currency:item.currency}):'—'),item.since!==null&&h('p',{className:`text-xs tabular-nums ${item.since>=0?'text-emerald-600 dark:text-emerald-400':'text-rose-500'}`},`${item.since>=0?'+':''}${item.since.toFixed(1)}%`))
+            h('div',{className:'min-w-0'},h('p',{className:'font-semibold text-gray-800 dark:text-gray-100'},item.ticker,h('span',{className:'ml-1.5 text-[11px] font-normal text-gray-500 dark:text-gray-400'},marketLabel[item.market]||item.market)),h('p',{className:'text-xs text-gray-500 dark:text-gray-400 truncate'},item.name)),
+            h('div',{className:'text-right shrink-0'},h('p',{className:'font-semibold tabular-nums text-gray-800 dark:text-gray-100'},item.price>0?formatPrice({price:item.price,currency:item.currency}):'—'),item.since!==null&&h('p',{className:`text-xs tabular-nums ${item.since>=0?'text-emerald-700 dark:text-emerald-400':'text-rose-600 dark:text-rose-400'}`},`${item.since>=0?'+':''}${item.since.toFixed(1)}%`))
           ),
-          item.addedAt&&h('p',{className:'mt-1 text-[11px] text-gray-400 tabular-nums'},`${item.addedAt.slice(5).replace('-','/')} にメモ${item.addedPrice>0?`（${formatPrice({price:item.addedPrice,currency:item.currency})}）`:''}`),
+          item.addedAt&&h('p',{className:'mt-1 text-[11px] text-gray-500 dark:text-gray-400 tabular-nums'},`${item.addedAt.slice(5).replace('-','/')} にメモ${item.addedPrice>0?`（${formatPrice({price:item.addedPrice,currency:item.currency})}）`:''}`),
           item.note&&h('p',{className:'mt-2 text-xs text-gray-700 dark:text-gray-200 whitespace-pre-wrap break-words line-clamp-4'},item.note),
           item.buyable!==null&&h('p',{className:'mt-2 text-xs text-gray-500 dark:text-gray-400 tabular-nums'},`予定 ¥${Math.round(item.purchaseAmountJPY).toLocaleString()} → ${item.buyable.toLocaleString('ja-JP',{maximumFractionDigits:item.market==='CRYPTO'?6:0})}${item.market==='FUND'?'口':item.market==='CRYPTO'?'':'株'}買える目安`)
         )))
@@ -6049,7 +6097,7 @@ function InvestmentHub({data,onReload,onStocksChange,onEmbeddedChange}){
   },[onEmbeddedChange]);
   return h('div',{className:mode==='full'?'space-y-2':'space-y-4'},
     h('div',{className:'flex flex-wrap items-center justify-between gap-2 px-1'},
-      h('div',null,h('h2',{className:'text-xl font-bold text-gray-900 dark:text-gray-100'},'投資管理'),h('p',{className:`text-sm text-gray-400 mt-1 ${mode==='full'?'hidden sm:block':''}`},mode==='full'?'株式管理アプリの全機能をこの画面で利用できます':mode==='buy'?'ティッカーと予算から、時価で買える米国株の株数を計算します':'資産全体をシンプルに確認できます')),
+      h('div',null,h('h2',{className:'text-xl font-bold text-gray-900 dark:text-gray-100'},'投資')),
       h('div',{className:'flex flex-wrap items-center gap-2'},
         h('div',{className:'inline-flex rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-1'},
           h('button',{onClick:()=>changeMode('summary'),className:`whitespace-nowrap rounded-lg px-3 sm:px-4 py-2 text-xs font-semibold transition-colors ${mode==='summary'?'bg-slate-900 text-white dark:bg-white dark:text-slate-900':'text-gray-500 dark:text-gray-400'}`},'概要'),
@@ -6067,7 +6115,7 @@ function InvestmentHub({data,onReload,onStocksChange,onEmbeddedChange}){
               h('span',{className:'block text-xs text-gray-500 dark:text-gray-400'},'信用は借入分を含む評価額になり、総額が大きく表示されます'))
           )
         ),
-        mode==='full'&&h('a',{href:INVESTMENT_FULL_SRC,target:'_blank',rel:'noopener noreferrer',className:'whitespace-nowrap rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-3.5 py-2.5 text-xs font-semibold text-gray-500 hover:text-gray-900 dark:hover:text-white'},'別画面 ↗')
+        mode==='full'&&h('a',{href:INVESTMENT_FULL_SRC,target:'_blank',rel:'noopener noreferrer',className:'whitespace-nowrap rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-3.5 py-2.5 text-xs font-semibold text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white'},'別画面 ↗')
       )
     ),
     mode==='summary'
@@ -6184,6 +6232,13 @@ function AuthScreen({mode,onDone}){
     )
   );
 }
+function Splash(){
+  return h('div',{className:'min-h-screen bg-[#f7f7f5] dark:bg-gray-950 flex flex-col items-center justify-center px-6 text-center'},
+    h('div',{className:'w-14 h-14 rounded-2xl bg-slate-900 dark:bg-slate-100 flex items-center justify-center text-2xl font-bold text-white dark:text-slate-950','aria-hidden':true},'¥'),
+    h('div',{className:'splash-bar',role:'status','aria-label':'読み込んでいます'}),
+    h('div',{className:'splash-help mt-8 text-sm text-gray-600 dark:text-gray-300'},h('p',null,'時間がかかっています。通信状況を確認してください。'),
+      h('button',{type:'button',onClick:()=>window.location.reload(),className:'mt-3 rounded-xl border border-gray-300 dark:border-gray-600 px-5 py-2.5 font-semibold'},'再読み込み')));
+}
 function AuthGate(){
   const [state,setState]=useState({checking:true,session:null,recovery:false,error:''});
   const [revision,setRevision]=useState(0);
@@ -6191,6 +6246,9 @@ function AuthGate(){
     let alive=true,receivedEvent=false;
     const apply=(session,event)=>{
       if(!alive)return;
+      const saved=!session&&event!=='SIGNED_OUT'?savedSession():null;
+      offlineSession=!!saved;
+      if(saved)session=saved;
       const id=session?.user?.id;
       if(accountStorage&&accountStorage.userId!==id){setState({checking:true,session:null,recovery:false,error:''});window.location.reload();return;}
       try{
@@ -6201,14 +6259,15 @@ function AuthGate(){
         setState(current=>({...current,checking:false,error:'',session:session||null,recovery:event==='PASSWORD_RECOVERY'?true:current.recovery&&event!=='SIGNED_OUT'}));
       }catch(error){setState(current=>({...current,checking:false,error:error.message}));}
     };
-    _sb.auth.getSession().then(({data,error})=>{if(error)throw error;if(!receivedEvent)apply(data?.session);}).catch(()=>{if(alive&&!receivedEvent)setState(current=>({...current,checking:false,error:'ログイン状態を確認できませんでした。通信状況を確認して再試行してください。'}));});
+    if(!navigator.onLine&&savedSession())apply(null);
+    _sb.auth.getSession().then(({data,error})=>{if(error&&!savedSession())throw error;if(!receivedEvent)apply(data?.session);}).catch(()=>{if(alive&&!receivedEvent)setState(current=>({...current,checking:false,error:'ログイン状態を確認できませんでした。通信状況を確認して再試行してください。'}));});
     const {data:listener}=_sb.auth.onAuthStateChange((event,session)=>{
       if(!alive)return;
       receivedEvent=true;apply(session,event);
     });
     return()=>{alive=false;listener?.subscription?.unsubscribe();};
   },[revision]);
-  if(state.checking)return h('div',{role:'status',className:'min-h-screen bg-[#f7f7f5] dark:bg-gray-950 flex items-center justify-center text-gray-600 dark:text-gray-300'},'ログインを確認しています…');
+  if(state.checking)return h(Splash);
   if(state.error)return h('div',{className:'min-h-screen bg-[#f7f7f5] dark:bg-gray-950 flex flex-col items-center justify-center gap-4 p-6'},h('p',{role:'alert',className:'text-gray-800 dark:text-gray-200'},state.error),h('button',{onClick:()=>{setState(current=>({...current,checking:true,error:''}));setRevision(n=>n+1);},className:'rounded-xl bg-indigo-600 px-5 py-3 text-white'},'再試行'));
   if(state.recovery)return h(AuthScreen,{mode:'recovery',onDone:()=>setState(current=>({...current,recovery:false}))});
   if(!state.session)return h(AuthScreen,{mode:'login'});
@@ -6226,12 +6285,19 @@ function AuthGate(){
 }
 async function signOut(){
   const pending=Object.keys(readPending()).length;
-  if(pending&&!window.confirm('クラウドに未同期の変更があります。ログアウトすると、次にログインするまで同期されません。ログアウトしますか？'))return;
+  if(pending&&!await new Promise(resolve=>askConfirm({title:'未同期の変更があります',message:'ログアウトすると、次にログインするまで同期されません。',confirmLabel:'ログアウト',onCancel:()=>resolve(false)},()=>resolve(true))))return;
   const {error}=await _sb.auth.signOut();
   if(error)throw error;
   window.location.reload();
 }
 
+const VIEW_NAMES={home:'ホーム',transactions:'取引',salary:'給与',accounts:'口座',investments:'投資',loans:'借入',analysis:'分析'};
+function viewFromSearch(search){const view=new URLSearchParams(search).get('view');return Object.hasOwn(VIEW_NAMES,view)?view:'home';}
+function viewUrl(view,search){
+  const params=new URLSearchParams(search);
+  if(view==='home')params.delete('view');else params.set('view',view);
+  return params.size?`?${params}`:'./';
+}
 function App({userEmail}={}){
   const [accounts,setAccounts]=useState([]);
   const accountsRef=useRef([]);
@@ -6248,17 +6314,21 @@ function App({userEmail}={}){
   const [dark,setDark]=useState(()=>localGet(LS_DARK)==='1');
   const [showSettings,setShowSettings]=useState(false);
   // ?view=investments などで開く画面を指定できる（旧来の投資画面からの転送用）。
-  const [activeView,setActiveView]=useState(()=>{
-    const view=new URLSearchParams(window.location.search).get('view');
-    return ['home','transactions','salary','accounts','investments','loans','analysis'].includes(view)?view:'home';
-  });
+  const [activeView,showView]=useState(()=>viewFromSearch(window.location.search));
+  const viewRef=useRef(activeView);viewRef.current=activeView;
+  // 画面の移動を履歴に残し、スマホの「戻る」で前の画面へ戻れるようにする。
+  function setActiveView(view){
+    if(view===viewRef.current)return;
+    window.history?.pushState?.(null,'',viewUrl(view,window.location.search));
+    showView(view);window.scrollTo?.(0,0);
+  }
   const [syncStatus,setSyncStatus]=useState({state:'saving',message:'データを読み込んでいます'});
   const [localSaveFailed,setLocalSaveFailed]=useState(false);
   const [toasts,setToasts]=useState([]);
   const [cardData,setCardData]=useState(EMPTY_CARD_DATA);
   const [cardMailStatus,setCardMailStatus]=useState({state:'idle',bills:null,usages:null,result:null,error:''});
   // メールの取得には数秒かかるため、反映するときは最新の設定と予定を見る。
-  const latestRef=useRef({});latestRef.current={preferences,skippedOccurrences,cardData};
+  const latestRef=useRef({});latestRef.current={preferences,skippedOccurrences,cardData,budgets};
   const saveQueues=useRef({});
   const saveQueuesBusy=useRef({});
   const volatilePending=useRef({});
@@ -6358,6 +6428,7 @@ function App({userEmail}={}){
     if(dark){ document.documentElement.classList.add('dark'); }
     else { document.documentElement.classList.remove('dark'); }
     localSet(LS_DARK,dark?'1':'0');
+    document.querySelector('meta[name=theme-color]')?.setAttribute('content',dark?'#111827':'#ffffff');
   },[dark]);
 
   useEffect(()=>{
@@ -6473,15 +6544,18 @@ function App({userEmail}={}){
     addToast(fallback,'error');
   }
   function resolveConflictWithCloud(){
-    const keys=conflictKeys();
-    if(!window.confirm('クラウドの最新データを読み込みます。この端末で未同期の変更は破棄されます。よろしいですか？'))return;
-    const pending=readPending();
-    keys.forEach(key=>{delete pending[key];delete volatilePending.current[key];});
-    localSet(LS_PENDING,JSON.stringify(pending));
-    window.location.reload();
+    askConfirm({title:'クラウドの最新を読み込む',message:'この端末で未同期の変更は破棄されます。',confirmLabel:'読み込む'},()=>{
+      const keys=conflictKeys();
+      const pending=readPending();
+      keys.forEach(key=>{delete pending[key];delete volatilePending.current[key];});
+      localSet(LS_PENDING,JSON.stringify(pending));
+      window.location.reload();
+    });
   }
-  async function resolveConflictWithLocal(){
-    if(!window.confirm('この端末の内容でクラウドを上書きします。他の端末での変更は失われます。よろしいですか？'))return;
+  function resolveConflictWithLocal(){
+    askConfirm({title:'この端末の内容で上書き',message:'他の端末での変更は失われます。',confirmLabel:'上書きする'},overwriteCloud);
+  }
+  async function overwriteCloud(){
     try{
       const stamps=await loadRemoteStamps();
       conflictKeys().forEach(key=>rememberStamp(key,stamps[key]));
@@ -6694,33 +6768,43 @@ function App({userEmail}={}){
   function restoreBackup(data){
     let next;
     try{next=validateBackup(data);}catch(error){addToast(error.message,'error');return;}
-    if(!window.confirm(`口座${next.accounts.length}件・取引${next.transactions.length}件・借入${next.loans.length}件で現在のデータを置き換えますか？復元前の控えを端末に保存します。`))return;
-    try{stageBackupRestore(next,{accounts:accountsRef.current,transactions:txsRef.current,loans:loansRef.current,budgets,skipped:skippedOccurrences,preferences,cardStatements:cardData});}catch(error){addToast(error.message,'error');return;}
-    data=next;
-    const nextLoans=next.loans,nextBudgets=next.budgets,nextSkipped=next.skipped,
-      // 連携前のバックアップを復元しても、メールの自動反映は続ける。
-      nextPrefs=!next.preferences.cardMail&&preferences.cardMail?{...next.preferences,cardMail:preferences.cardMail}:next.preferences;
-    accountsRef.current=data.accounts;txsRef.current=data.transactions;loansRef.current=nextLoans;setAccounts(data.accounts);setTxs(data.transactions);setLoans(nextLoans);setBudgets(nextBudgets);setSkippedOccurrences(nextSkipped);setPreferences(nextPrefs);
-    persist('accounts',data.accounts);persist('transactions',data.transactions);persist('loans',nextLoans);persist('budgets',nextBudgets);persist('skipped',nextSkipped);persist('preferences',nextPrefs);
-    if(next.cardStatements){setCardData(next.cardStatements);persist('cardStatements',next.cardStatements);}
-    setToasts(prev=>prev.filter(t=>!t.action)); // 復元前の操作は、もう元に戻せない。
-    addToast('バックアップを復元しました');setShowSettings(false);
+    askConfirm({title:'バックアップを復元',message:`口座${next.accounts.length}件・取引${next.transactions.length}件・借入${next.loans.length}件で、今のデータを置き換えます。今のデータの控えは端末に残します。`,confirmLabel:'置き換える'},()=>{
+      try{stageBackupRestore(next,{accounts:accountsRef.current,transactions:txsRef.current,loans:loansRef.current,budgets:latestRef.current.budgets,skipped:latestRef.current.skippedOccurrences,preferences:latestRef.current.preferences,cardStatements:latestRef.current.cardData});}catch(error){addToast(error.message,'error');return;}
+      data=next;
+      const nextLoans=next.loans,nextBudgets=next.budgets,nextSkipped=next.skipped,
+        // 連携前のバックアップを復元しても、メールの自動反映は続ける。
+        nextPrefs=!next.preferences.cardMail&&latestRef.current.preferences.cardMail?{...next.preferences,cardMail:latestRef.current.preferences.cardMail}:next.preferences;
+      accountsRef.current=data.accounts;txsRef.current=data.transactions;loansRef.current=nextLoans;setAccounts(data.accounts);setTxs(data.transactions);setLoans(nextLoans);setBudgets(nextBudgets);setSkippedOccurrences(nextSkipped);setPreferences(nextPrefs);
+      persist('accounts',data.accounts);persist('transactions',data.transactions);persist('loans',nextLoans);persist('budgets',nextBudgets);persist('skipped',nextSkipped);persist('preferences',nextPrefs);
+      if(next.cardStatements){setCardData(next.cardStatements);persist('cardStatements',next.cardStatements);}
+      setToasts(prev=>prev.filter(t=>!t.action)); // 復元前の操作は、もう元に戻せない。
+      addToast('バックアップを復元しました');setShowSettings(false);
+    });
   }
   function importCsv(text){
     let parsed;
     try{parsed=transactionsFromCsv(text,accounts);}catch(error){addToast(error.message,'error');return;}
     const {items,skipped}=parsed;
     if(!items.length){addToast('追加できる取引がありませんでした','error');return;}
-    if(!window.confirm(`${items.length}件の取引を追加します${skipped?`（形式や口座を確認できない${skipped}件は追加しません）`:''}。同じファイルの再取り込みは重複登録になります。追加しますか？`))return;
-    updTxs(current=>[...current,...items]);addToast(`${items.length}件を追加しました${skipped?`（${skipped}件スキップ）`:''}`);setShowSettings(false);setActiveView('transactions');
+    askConfirm({title:'取引を取り込む',message:`${items.length}件の取引を追加します。${skipped?`形式や口座を確認できない${skipped}件は追加しません。`:''}同じファイルを2回取り込むと重複します。`,confirmLabel:'追加する',danger:false},()=>{
+      updTxs(current=>[...current,...items]);addToast(`${items.length}件を追加しました${skipped?`（${skipped}件スキップ）`:''}`);setShowSettings(false);setActiveView('transactions');
+    });
   }
 
-  if(loading) return h('div',{className:'min-h-screen bg-[#f7f7f5] dark:bg-gray-950 flex items-center justify-center'},
-    h('div',{className:'text-center'},h('div',{className:'w-8 h-8 rounded-full border-2 border-slate-200 border-t-slate-800 animate-spin mx-auto mb-3'}),h('p',{className:'text-gray-400 dark:text-gray-500 text-sm'},'読み込み中…'))
-  );
+  useEffect(()=>{
+    const back=()=>{
+      // 入力や確認の途中は、打った内容が消えないように今の画面にとどまる。
+      if(document.querySelector('[role=dialog],[role=alertdialog]')){window.history.pushState(null,'',viewUrl(viewRef.current,window.location.search));return;}
+      showView(viewFromSearch(window.location.search));
+    };
+    window.addEventListener('popstate',back);
+    return()=>window.removeEventListener('popstate',back);
+  },[]);
+  useEffect(()=>{document.title=activeView==='home'?'Cashflow':`${VIEW_NAMES[activeView]} | Cashflow`;},[activeView]);
+  if(loading)return h(Splash);
 
   return h('div',{className:'min-h-screen bg-[#f7f7f5] dark:bg-gray-950'},
-    h('header',{className:'bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 sticky top-0 z-50'},
+    h('header',{className:'bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 sticky top-0 z-50 pt-[env(safe-area-inset-top)]'},
       h('div',{className:'max-w-[1600px] mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-3'},
         h('button',{onClick:()=>setActiveView('home'),className:'flex items-center gap-2.5 flex-shrink-0','aria-label':'ホームへ'},
           h('div',{className:'w-9 h-9 bg-slate-900 dark:bg-slate-100 rounded-xl flex items-center justify-center'},
@@ -6808,6 +6892,7 @@ function App({userEmail}={}){
         onConfirmCardAmount:({txId,date,amount})=>updTxs(current=>current.map(tx=>tx.id===txId?setOccurrenceAmount(tx,date,amount):tx))})
     ),
     showSettings&&h(PreferencesModal,{onClose:()=>setShowSettings(false),dark,setDark,syncStatus,onRetry:syncAll,accounts,txs,loans,budgets,cardData,skipped:skippedOccurrences,prefs:preferences,onPrefs:updPreferences,onRestore:restoreBackup,onCsvImport:importCsv,userEmail,cardMailStatus,onCardMailConnect:syncCardMail,onCardMailMap:updCardMailMap,onCardMailDisconnect:disconnectCardMail}),
+    h(ConfirmHost),
     h(Toast,{toasts,onAction:runToastAction})
   );
 }
@@ -6826,5 +6911,6 @@ const AppErrorBoundary=React.Component&&class extends React.Component{
 };
 ReactDOM.createRoot(document.getElementById('root')).render(h(React.StrictMode,null,h(AppErrorBoundary,null,h(AuthGate))));
 </script>
+<script>if('serviceWorker' in navigator&&(location.protocol==='https:'||location.search.includes('sw=1')))addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));</script>
 </body>
 </html>

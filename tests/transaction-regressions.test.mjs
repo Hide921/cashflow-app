@@ -497,8 +497,8 @@ test('概要は為替未取得時に仮の150円で米国株を評価しない',
   const stock = { id: 'us', ticker: 'AAPL', market: 'US', tradeType: 'spot', currency: 'USD', quantity: 10, avgPrice: 100, currentPrice: 120 };
   app.context.testStock = stock;
   const view = app.evaluate('InvestmentView({data:{stocks:[testStock],log:[],collateral:[]}})');
-  assert.ok(findElement(view, node => node.type === 'p' && node.props.children.some(child => typeof child === 'string' && child.includes('USD/JPY: 未取得'))));
-  assert.ok(findElement(view, node => node.type === 'p' && node.props.children.includes('価格または為替がない銘柄は合計を表示していません。')));
+  assert.ok(findElement(view, node => node.type === 'p' && node.props.children.some(child => typeof child === 'string' && child.includes('ドル円は未取得'))));
+  assert.ok(findElement(view, node => node.type === 'p' && node.props.children.some(child => typeof child === 'string' && child.includes('合計は出していません'))));
 });
 
 test('残高基準日の扱い: 反映済みフラグ・古い基準日・過去表示が一貫する', () => {
