@@ -38,6 +38,7 @@
     [role=dialog],[role=alertdialog]{overscroll-behavior:contain}
     .rec-cell{transition:border-color .12s,background-color .12s,box-shadow .12s}
     input.rec-fit{field-sizing:content;width:auto;min-width:4.5rem}
+    @media (min-width:1024px){input.one-fit{field-sizing:content;width:auto;min-width:4.5rem}}
     @media (pointer:coarse){.rec-cell{min-height:42px}}
     @keyframes rec-saved-0{from{background-color:rgba(16,185,129,.28)}}
     @keyframes rec-saved-1{from{background-color:rgba(16,185,129,.28)}}
@@ -45,7 +46,7 @@
     @media (pointer:coarse){button:not([role=tab]),summary{min-height:44px}input:not([type=checkbox]):not([type=radio]),select,textarea{font-size:16px!important}}
     @media (prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:0.01ms!important;animation-iteration-count:1!important;transition-duration:0.01ms!important}}
   </style>
-  <link rel="stylesheet" href="./app.css?v=29957a11fd" />
+  <link rel="stylesheet" href="./app.css?v=a8cb4cfa13" />
 </head>
 <body class="min-h-screen">
 <!-- Apply dark class before React renders to avoid flash -->
@@ -2567,25 +2568,16 @@ function recurringGroups(txs){
   return RECURRING_GROUPS.map(([type,label])=>({type,label,
     rows:txs.filter(tx=>tx.type===type).sort((a,b)=>place(a)-place(b)||String(a.label).localeCompare(String(b.label),'ja'))}));
 }
-// 定期取引の一覧。どの欄も押してそのまま打て、欄を離れると保存する。
-function RecurringList({accounts,txs,skippedKeys=new Set(),emptyText='定期取引はまだありません',onSave,onEdit,onRemove,onOccurrence,onAdd}){
+// 一覧の欄。押してそのまま打て、離れると保存する。Enter と上下の矢印で同じ列を移り、Esc で打つ前に戻す。
+function useListCells({prefix,accounts,textFor,edit,cells,onSave}){
   const [drafts,setDrafts]=useState({});
   const [saved,setSaved]=useState({key:'',count:0});
-  const [touching,setTouching]=useState(false);
-  const order=useRef([]),cancelled=useRef('');
-  const recurring=txs.filter(tx=>tx.recurring),live=recurring.filter(tx=>activeRecurring(tx)),ended=recurring.filter(tx=>!activeRecurring(tx));
-  const groups=recurringGroups(live);
-  // 触っている間に行が動くと打つ場所を見失うため、離れるまで元の順番のままにする。
-  if(touching){
-    const place=tx=>{const index=order.current.indexOf(tx.id);return index<0?order.current.length:index;};
-    groups.forEach(group=>group.rows.sort((a,b)=>place(a)-place(b)));
-  }else order.current=groups.flatMap(group=>group.rows.map(tx=>tx.id));
-  const cells=field=>groups.flatMap(group=>group.rows).filter(tx=>field!=='day'||tx.frequency==='monthly'||tx.frequency==='yearly').map(tx=>`rec-${field}-${tx.id}`);
+  const cancelled=useRef('');
   const drop=key=>setDrafts(({[key]:removed,...rest})=>rest);
   function commit(tx,field,text){
-    const key=`rec-${field}-${tx.id}`;
-    if(cancelled.current===key||text.trim()===recurringCellText(tx,field)){cancelled.current='';drop(key);return;}
-    const result=recurringCellEdit(tx,field,text,{accounts,skippedKeys});
+    const key=`${prefix}-${field}-${tx.id}`;
+    if(cancelled.current===key||text.trim()===textFor(tx,field)){cancelled.current='';drop(key);return;}
+    const result=edit(tx,field,text);
     if(result.error){setDrafts(current=>({...current,[key]:{text,error:result.error}}));return;}
     drop(key);
     if(JSON.stringify(result.tx)===JSON.stringify(tx))return;
@@ -2603,9 +2595,9 @@ function RecurringList({accounts,txs,skippedKeys=new Set(),emptyText='定期取�
   }
   const cellCls=(key,bad)=>`rec-cell w-full min-w-0 rounded-lg border bg-transparent py-1.5 text-sm text-gray-900 dark:text-gray-100 focus:outline-none focus:border-indigo-500 focus:bg-white dark:focus:bg-gray-900 focus:ring-2 focus:ring-indigo-500/25 ${bad?'border-rose-500':'border-transparent hover:border-gray-300 dark:hover:border-gray-600'} ${saved.key===key?`rec-saved-${saved.count%2}`:''}`;
   function textCell(tx,field,label,cls,extra={}){
-    const key=`rec-${field}-${tx.id}`,draft=drafts[key];
+    const key=`${prefix}-${field}-${tx.id}`,draft=drafts[key];
     return h('input',{id:key,type:'text',autoComplete:'off',enterKeyHint:'next','aria-label':`${tx.label}の${label}`,'aria-invalid':draft?.error?'true':undefined,
-      value:draft?draft.text:recurringCellText(tx,field),
+      value:draft?draft.text:textFor(tx,field),
       onFocus:e=>e.target.select(),
       onChange:e=>{const text=e.target.value;setDrafts(current=>({...current,[key]:{text}}));},
       onBlur:e=>commit(tx,field,e.target.value),
@@ -2613,13 +2605,34 @@ function RecurringList({accounts,txs,skippedKeys=new Set(),emptyText='定期取�
       className:`${cellCls(key,draft?.error)} ${cls}`,...extra});
   }
   function accountCell(tx,field,label){
-    const key=`rec-${field}-${tx.id}`,value=recurringCellText(tx,field);
+    const key=`${prefix}-${field}-${tx.id}`,value=textFor(tx,field);
     return h('span',{className:'relative block min-w-0 flex-1'},
       h('span',{'aria-hidden':true,className:'pointer-events-none absolute left-2 top-1/2 h-2 w-2 -translate-y-1/2 rounded-full',style:{backgroundColor:accounts.find(account=>account.id===value)?.color||'#9ca3af'}}),
-      h('select',{id:key,'aria-label':`${tx.label}の${label}`,value,onChange:e=>commit(tx,field,e.target.value),className:`${cellCls(key,drafts[key]?.error)} cursor-pointer appearance-none truncate pl-6 pr-2 !text-gray-600 dark:!text-gray-500`},
+      h('select',{id:key,'aria-label':`${tx.label}の${label}`,value,onChange:e=>commit(tx,field,e.target.value),className:`${cellCls(key,drafts[key]?.error)} cursor-pointer appearance-none truncate pl-6 pr-2 !text-gray-600 dark:!text-gray-300`},
         !accounts.some(account=>account.id===value)&&h('option',{value},'未設定'),
         accounts.map(account=>h('option',{key:account.id,value:account.id},account.name))));
   }
+  const errorOf=tx=>['day','name','amount','account','from','to'].map(field=>drafts[`${prefix}-${field}-${tx.id}`]?.error).find(Boolean);
+  const accountCells=tx=>tx.type==='transfer'
+    ?[h(React.Fragment,{key:'t'},accountCell(tx,'from','振替元'),h('span',{'aria-hidden':true,className:'px-0.5 text-xs text-gray-500 dark:text-gray-400'},'→'),accountCell(tx,'to','振替先'))]
+    :accountCell(tx,'account','口座');
+  const amountCell=tx=>textCell(tx,'amount','金額',`px-2 text-right font-semibold tabular-nums ${tx.type==='income'?'!text-emerald-700 dark:!text-emerald-400':''}`,{inputMode:'decimal'});
+  return {commit,cellCls,textCell,accountCells,amountCell,errorOf};
+}
+// 定期取引の一覧。どの欄も押してそのまま打て、欄を離れると保存する。
+function RecurringList({accounts,txs,skippedKeys=new Set(),emptyText='定期取引はまだありません',onSave,onEdit,onRemove,onOccurrence,onAdd}){
+  const [touching,setTouching]=useState(false);
+  const order=useRef([]);
+  const recurring=txs.filter(tx=>tx.recurring),live=recurring.filter(tx=>activeRecurring(tx)),ended=recurring.filter(tx=>!activeRecurring(tx));
+  const groups=recurringGroups(live);
+  // 触っている間に行が動くと打つ場所を見失うため、離れるまで元の順番のままにする。
+  if(touching){
+    const place=tx=>{const index=order.current.indexOf(tx.id);return index<0?order.current.length:index;};
+    groups.forEach(group=>group.rows.sort((a,b)=>place(a)-place(b)));
+  }else order.current=groups.flatMap(group=>group.rows.map(tx=>tx.id));
+  const cells=field=>groups.flatMap(group=>group.rows).filter(tx=>field!=='day'||tx.frequency==='monthly'||tx.frequency==='yearly').map(tx=>`rec-${field}-${tx.id}`);
+  const {commit,cellCls,textCell,accountCells,amountCell,errorOf}=useListCells({prefix:'rec',accounts,cells,onSave,textFor:recurringCellText,
+    edit:(tx,field,text)=>recurringCellEdit(tx,field,text,{accounts,skippedKeys})});
   function dayCell(tx){
     if(tx.frequency==='daily')return h('span',{className:'px-2 text-sm text-gray-500 dark:text-gray-400'},'毎日');
     const key=`rec-day-${tx.id}`;
@@ -2638,19 +2651,17 @@ function RecurringList({accounts,txs,skippedKeys=new Set(),emptyText='定期取�
   const chipCls='shrink-0 rounded bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 text-[11px] font-medium text-gray-500 dark:text-gray-300';
   function row(tx){
     const date=nextOccurrence(tx),usual=currentAmount(tx),once=date?occurrenceAmount(tx,date):usual;
-    const error=['day','name','amount','account','from','to'].map(field=>drafts[`rec-${field}-${tx.id}`]?.error).find(Boolean);
+    const error=errorOf(tx);
     const chips=[tx.frequency!=='monthly'&&tx.frequency!=='daily'&&FREQS[tx.frequency],tx.endDate&&`〜${Number(tx.endDate.slice(0,4))}/${Number(tx.endDate.slice(5,7))}`].filter(Boolean);
     const nextOnce=cls=>once!==usual&&h('button',{type:'button',onClick:()=>onOccurrence(tx,date),title:`${fmtDisp(date)} の回だけの金額`,className:`${cls} group shrink-0 rounded-md`},
       h('span',{className:'block rounded-md bg-amber-50 dark:bg-amber-900/30 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-amber-800 dark:text-amber-300 group-hover:bg-amber-100 dark:group-hover:bg-amber-900/50'},`次回 ¥${once.toLocaleString()}`));
     return h('li',{key:tx.id,className:`${gridCls} py-1 hover:bg-gray-50/80 dark:hover:bg-gray-700/30`},
       dayCell(tx),
       h('span',{className:'flex min-w-0 items-center gap-1.5'},textCell(tx,'name','名前',`px-2 font-semibold truncate ${chips.length?'rec-fit':''}`),chips.map(chip=>h('span',{key:chip,className:chipCls},chip))),
-      h('span',{className:`order-4 col-start-2 row-start-2 flex min-w-0 items-center lg:order-none lg:col-auto lg:row-auto lg:pr-0 ${tx.type==='transfer'?`col-span-2 ${once!==usual?'pr-36':'pr-11'}`:''}`},
-        tx.type==='transfer'?[h(React.Fragment,{key:'t'},accountCell(tx,'from','振替元'),h('span',{'aria-hidden':true,className:'px-0.5 text-xs text-gray-500 dark:text-gray-400'},'→'),accountCell(tx,'to','振替先'))]:accountCell(tx,'account','口座')),
+      h('span',{className:`order-4 col-start-2 row-start-2 flex min-w-0 items-center lg:order-none lg:col-auto lg:row-auto lg:pr-0 ${tx.type==='transfer'?`col-span-2 ${once!==usual?'pr-36':'pr-11'}`:''}`},accountCells(tx)),
       h('span',{className:'flex items-center justify-end gap-2'},
         nextOnce('hidden lg:block'),
-        h('span',{className:'block w-full lg:w-28 shrink-0'},
-          textCell(tx,'amount','金額',`px-2 text-right font-semibold tabular-nums ${tx.type==='income'?'!text-emerald-700 dark:text-emerald-400 dark:!text-emerald-700':''}`,{inputMode:'decimal'}))),
+        h('span',{className:'block w-full lg:w-28 shrink-0'},amountCell(tx))),
       h('span',{className:'order-5 col-start-3 row-start-2 flex items-center justify-self-end gap-1 lg:order-none lg:col-auto lg:row-auto'},nextOnce('lg:hidden'),menu(tx,date)),
       error&&h('p',{role:'alert',className:'order-6 col-span-full px-2 pb-1 text-xs text-rose-600 dark:text-rose-400'},error));
   }
@@ -2666,6 +2677,101 @@ function RecurringList({accounts,txs,skippedKeys=new Set(),emptyText='定期取�
       h('summary',{className:'cursor-pointer text-xs font-semibold text-gray-500 dark:text-gray-400'},`終わった取引 ${ended.length}`),
       h('ul',{className:'mt-1'},ended.map(tx=>h('li',{key:tx.id,className:'flex items-center gap-3 py-1 text-sm text-gray-500 dark:text-gray-400'},
         h('span',{className:'min-w-0 flex-1 truncate'},tx.label),h('span',{className:'text-xs tabular-nums'},`〜${tx.endDate.replace(/-/g,'/')}`),h('span',{className:'tabular-nums'},`¥${currentAmount(tx).toLocaleString()}`),menu(tx,''))))));
+}
+
+// 単発の一覧の日付。「12/28」「12.28」「1228」と、同じ月の中なら「28」だけでも読む。年は今の日付に近いほう。
+function singleDate(current,text){
+  const value=text.normalize('NFKC').replace(/\s/g,'').replace(/日$/,''),pad=part=>String(part).padStart(2,'0');
+  const full=value.match(/^(\d{4})[\/年.-](\d{1,2})[\/月.-](\d{1,2})$/);
+  if(full){const date=`${full[1]}-${pad(full[2])}-${pad(full[3])}`;return validTxDate(date)?date:'';}
+  if(/^\d{1,2}$/.test(value)){const date=`${current.slice(0,8)}${pad(value)}`;return validTxDate(date)?date:'';}
+  const short=value.match(/^(\d{1,2})[\/月.-](\d{1,2})$/)||value.match(/^(\d{1,2})(\d{2})$/);
+  if(!short)return '';
+  const year=Number(current.slice(0,4)),far=date=>Math.abs(parseISO(date)-parseISO(current));
+  return [year,year-1,year+1].map(y=>`${y}-${pad(short[1])}-${pad(short[2])}`).filter(validTxDate).sort((a,b)=>far(a)-far(b))[0]||'';
+}
+function singleCellText(tx,field){
+  if(field!=='day')return recurringCellText(tx,field);
+  if(!validTxDate(tx.startDate))return '';
+  const [year,month,day]=tx.startDate.split('-').map(Number);
+  // 見出しに年が出ない「これから」で、ほぼ1年以上先のものだけ年も付ける。
+  return `${tx.startDate>fmt(addMonths(todayD(),11))?`${year}/`:''}${month}/${day}`;
+}
+function singleCellEdit(tx,field,text,{accounts=[],skippedKeys=new Set()}={}){
+  if(field==='amount'){
+    const amount=parseJpAmt(text.normalize('NFKC').replace(/[円\s]/g,''));
+    if(!Number.isSafeInteger(amount)||amount<=0)return {error:'1円以上で入力してください'};
+    return {tx:{...tx,amount},message:`「${tx.label}」を ¥${amount.toLocaleString()} に直しました`};
+  }
+  if(field!=='day')return recurringCellEdit(tx,field,text,{accounts});
+  const startDate=singleDate(validTxDate(tx.startDate)?tx.startDate:todayStr(),text);
+  if(!startDate)return {error:'12/28 のように入力してください'};
+  if(startDate===tx.startDate)return {tx};
+  // 「先に払った」は日付ごとに覚えているため、日付を動かすと予定に戻ってしまう。
+  if([tx.startDate,startDate].some(date=>skippedKeys.has(`${tx.id}_${date}`)))return {error:'先に払った予定の日付は変えられません'};
+  return {tx:{...tx,startDate},message:`「${tx.label}」を ${fmtDisp(startDate)} に移しました`};
+}
+// 今日から先は早い順に「これから」へ、過ぎた分は新しい順に月ごとへ分ける。
+function singleGroups(txs,dateOf=tx=>tx.startDate||'',today=todayStr()){
+  const dated=txs.map(tx=>({tx,date:dateOf(tx)})),byDate=(a,b)=>a.date.localeCompare(b.date);
+  const next=dated.filter(item=>item.date>=today).sort(byDate),months=new Map();
+  dated.filter(item=>item.date<today).sort((a,b)=>byDate(b,a)).forEach(({tx,date})=>{
+    const key=date.slice(0,7);
+    if(!months.has(key))months.set(key,[]);
+    months.get(key).push(tx);
+  });
+  return [...(next.length?[{key:'next',label:'これから',rows:next.map(item=>item.tx)}]:[]),
+    ...[...months].map(([key,rows])=>({key,label:!key?'日付なし':`${key.slice(0,4)===today.slice(0,4)?'':`${Number(key.slice(0,4))}年`}${Number(key.slice(5))}月`,rows}))];
+}
+// 単発の取引の一覧。定期の一覧と同じ操作で直せる。前の月はたたみ、見出しを押すと開く。
+function SingleList({accounts,txs,skippedKeys=new Set(),showAll=false,emptyText='単発の取引はまだありません',onSave,onEdit,onRemove}){
+  const [toggled,setToggled]=useState({});
+  const [touching,setTouching]=useState(false);
+  const dates=useRef(new Map());
+  const today=todayStr(),single=txs.filter(tx=>!tx.recurring);
+  // 触っている間に行が動くと打つ場所を見失うため、離れるまで元の日付の場所に置く。
+  if(!touching)dates.current=new Map(single.map(tx=>[tx.id,tx.startDate||'']));
+  const groups=singleGroups(single,tx=>dates.current.get(tx.id)??(tx.startDate||''),today);
+  const isOpen=(group,index)=>toggled[group.key]??(showAll||group.key==='next'||group.key===today.slice(0,7)||index===0);
+  const {textCell,accountCells,amountCell,errorOf}=useListCells({prefix:'one',accounts,textFor:singleCellText,
+    edit:(tx,field,text)=>singleCellEdit(tx,field,text,{accounts,skippedKeys}),
+    cells:field=>groups.filter(isOpen).flatMap(group=>group.rows).map(tx=>`one-${field}-${tx.id}`),
+    onSave:(updated,message)=>{
+      // 移した先の月がたたまれていると行が消えて見えるので開いておく。
+      const before=single.find(tx=>tx.id===updated.id);
+      if(before?.startDate!==updated.startDate&&updated.startDate<today)setToggled(current=>({...current,[updated.startDate.slice(0,7)]:true}));
+      onSave(updated,message);
+    }});
+  const gridCls='grid grid-cols-[4.75rem_minmax(0,1fr)_7rem] items-center gap-x-1 px-2 sm:px-4 lg:grid-cols-[5.5rem_minmax(0,1fr)_minmax(9rem,18rem)_7.5rem_2.75rem] lg:gap-x-3';
+  const chipCls='shrink-0 rounded bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 text-[11px] font-medium text-gray-500 dark:text-gray-300';
+  const isPaid=tx=>skippedKeys.has(`${tx.id}_${tx.startDate}`);
+  function row(tx){
+    const dated=validTxDate(tx.startDate),error=errorOf(tx),weekday=dated&&singleCellText(tx,'day').split('/').length===2;
+    const labels=[tx.type==='income'&&'収入',isPaid(tx)&&'済み'].filter(Boolean),chips=cls=>labels.map(label=>h('span',{key:label,className:`${chipCls} ${cls}`},label));
+    return h('li',{key:tx.id,className:`${gridCls} py-1 hover:bg-gray-50/80 dark:hover:bg-gray-700/30`},
+      h('span',{className:'relative block'},
+        textCell(tx,'day','日付',`text-right tabular-nums ${weekday?'pl-1 pr-6':'px-1'}`,{inputMode:'decimal',title:dated?fmtDisp(tx.startDate):undefined}),
+        weekday&&h('span',{'aria-hidden':true,className:'pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-xs text-gray-500 dark:text-gray-400'},DOW[parseISO(tx.startDate).getDay()])),
+      h('span',{className:'flex min-w-0 items-center gap-1.5'},textCell(tx,'name','名前',`px-2 font-semibold truncate ${labels.length?'one-fit':''}`),chips('hidden lg:inline')),
+      h('span',{className:`order-4 col-start-2 row-start-2 flex min-w-0 items-center lg:order-none lg:col-auto lg:row-auto lg:pr-0 ${tx.type==='transfer'?`col-span-2 ${labels.length?'pr-24':'pr-11'}`:''}`},accountCells(tx)),
+      amountCell(tx),
+      // 狭い画面では名前が切れないよう、札を2段目に置く。
+      h('span',{className:'order-5 col-start-3 row-start-2 flex items-center gap-1 justify-self-end lg:order-none lg:col-auto lg:row-auto'},chips('lg:hidden'),h(RowMenu,{label:`${tx.label}のその他の操作`,items:[
+        {label:'詳しく編集',note:'種別・カテゴリなど',run:()=>onEdit(tx)},{label:'この取引を削除',danger:true,run:()=>onRemove(tx.id)}]})),
+      error&&h('p',{role:'alert',className:'order-6 col-span-full px-2 pb-1 text-xs text-rose-600 dark:text-rose-400'},error));
+  }
+  if(!single.length)return h('div',{className:'px-4 py-12 text-center'},h('p',{className:'text-sm text-gray-500 dark:text-gray-400'},emptyText));
+  return h('div',{id:'single-list',onFocus:()=>setTouching(true),onBlur:e=>{if(!e.currentTarget.contains(e.relatedTarget))setTouching(false);}},
+    groups.map((group,index)=>{
+      const open=isOpen(group,index),spent=group.rows.filter(tx=>tx.type==='expense'&&!(group.key==='next'&&isPaid(tx))).reduce((sum,tx)=>sum+(Number(tx.amount)||0),0);
+      return h('section',{key:group.key,'aria-label':`単発の${group.label}`,className:`border-b border-gray-100 dark:border-gray-700 last:border-0 ${open?'pb-2':''}`},
+        h('h3',null,h('button',{type:'button','aria-expanded':open,onClick:()=>setToggled(current=>({...current,[group.key]:!open})),className:'flex w-full items-baseline gap-1.5 px-4 sm:px-6 py-3 text-left hover:bg-gray-50 dark:hover:bg-gray-700/30'},
+          h('span',{className:'text-sm font-bold text-gray-900 dark:text-gray-100'},group.label),
+          h('span',{className:'text-xs font-medium text-gray-500 dark:text-gray-400'},group.rows.length),
+          h('span',{'aria-hidden':true,className:'text-[10px] text-gray-500 dark:text-gray-400'},open?'▾':'▸'),
+          spent>0&&h('span',{className:'ml-auto text-xs text-gray-500 dark:text-gray-400 lg:mr-14'},'支出 ',h('span',{className:'text-sm font-bold tabular-nums text-gray-900 dark:text-gray-100'},`¥${spent.toLocaleString()}`)))),
+        open&&h('ul',{className:'divide-y divide-gray-100 dark:divide-gray-700/60 lg:divide-y-0'},group.rows.map(row)));
+    }));
 }
 
 // 編集で定期取引の金額を変えたとき、いつから変わるかを伝え、過去の分も直すか選べるようにする。
@@ -3039,7 +3145,7 @@ function TxManager({ accounts, txs, onChange, onDelete, addToast, withUndo=(mess
     }
     if(keepOpen){
       // 種別・口座・日付だけを次の入力に残す。
-      setForm({...DEF,type:form.type,accountId:form.accountId,fromAccountId:form.fromAccountId,toAccountId:form.toAccountId,startDate:form.startDate,recurring:listView&&form.recurring});
+      setForm({...DEF,type:form.type,accountId:form.accountId,fromAccountId:form.fromAccountId,toAccountId:form.toAccountId,startDate:form.startDate,recurring:filterRecurring==='recurring'&&form.recurring});
       setShowSugs(false);setNotice(`「${tx.label}」¥${tx.amount.toLocaleString()} を登録しました`);
       focusField(form.type==='transfer'?'tx-amount':'tx-label');
       return;
@@ -3057,7 +3163,7 @@ function TxManager({ accounts, txs, onChange, onDelete, addToast, withUndo=(mess
   function cancel(){ setEditId(null); setForm(DEF); setErr('');setShowSugs(false);setShowForm(false); }
   function openAddForm(preset={}){ setEditId(null); setForm({...DEF,accountId:accounts[0]?.id||'',fromAccountId:accounts[0]?.id||'',toAccountId:accounts[1]?.id||'',...preset}); setOverrideMonth(todayStr().slice(0,7));setErr('');setNotice(''); setShowForm(true); }
   useAddShortcut(()=>openAddForm());
-  const listView=filterRecurring==='recurring';
+  const listView=filterRecurring!=='all';
 
   const dateCls='border border-gray-300 dark:border-gray-600 rounded-lg px-2 py-1.5 text-sm flex-1 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-1 focus:ring-indigo-400';
 
@@ -3298,7 +3404,9 @@ function TxManager({ accounts, txs, onChange, onDelete, addToast, withUndo=(mess
           )
         )
       ),
-      listView&&h(RecurringList,{accounts,txs:filteredTxs,skippedKeys,emptyText:txs.some(tx=>tx.recurring)?'条件に合う定期取引がありません':undefined,
+      filterRecurring==='single'&&h(SingleList,{accounts,txs:filteredTxs,skippedKeys,showAll:!!searchText.trim(),emptyText:txs.some(tx=>!tx.recurring)?'条件に合う単発の取引がありません':undefined,
+        onSave:(updated,message)=>withUndo(message,()=>onChange(current=>current.map(tx=>tx.id===updated.id?updated:tx)),'single'),onEdit:startEdit,onRemove:onDelete}),
+      filterRecurring==='recurring'&&h(RecurringList,{accounts,txs:filteredTxs,skippedKeys,emptyText:txs.some(tx=>tx.recurring)?'条件に合う定期取引がありません':undefined,
         onSave:(updated,message)=>withUndo(message,()=>onChange(current=>current.map(tx=>tx.id===updated.id?updated:tx)),'recurring'),
         onEdit:startEdit,onRemove:onDelete,onOccurrence:(tx,date)=>setAmountTarget({txId:tx.id,date}),onAdd:type=>openAddForm({type,recurring:true})}),
       !listView&&h('div',{className:'md:hidden divide-y divide-gray-100 dark:divide-gray-700'},

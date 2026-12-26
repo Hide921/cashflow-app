@@ -164,7 +164,9 @@ test('投資の概要は見出しを重ねず、編集と削除を「…」に�
 });
 
 test('文字色に、明るい画面で読めない薄さを使わない', () => {
-  assert.doesNotMatch(source, /(?<![\w:-])text-gray-(300|400)(?![\w/-])/);
+  assert.doesNotMatch(source, /(?<!dark:!)(?<![\w:-])text-gray-(300|400)(?![\w/-])/);
+  // 強制する色（!text-）も、ダーク表示では明るい側を使う。
+  assert.doesNotMatch(source, /dark:!text-[a-z]+-(500|600|700|800|900)/);
   assert.doesNotMatch(source, /dark:text-gray-(500|600)(?![\w/-])/);
 });
 
