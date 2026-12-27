@@ -46,7 +46,7 @@
     @media (pointer:coarse){button:not([role=tab]),summary{min-height:44px}input:not([type=checkbox]):not([type=radio]),select,textarea{font-size:16px!important}}
     @media (prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:0.01ms!important;animation-iteration-count:1!important;transition-duration:0.01ms!important}}
   </style>
-  <link rel="stylesheet" href="./app.css?v=a8cb4cfa13" />
+  <link rel="stylesheet" href="./app.css?v=a1e7711915" />
 </head>
 <body class="min-h-screen">
 <!-- Apply dark class before React renders to avoid flash -->
@@ -712,6 +712,110 @@ function buildForecast(accounts, txs, endD, skippedKeys){
   return buildBalanceRows(accounts,txs,todayD(),endD,skippedKeys);
 }
 
+// ─── 残高の記録と記録もれ ─────────────────────────────
+// 口座の balanceLog に、残高を直すたびの日付と額を残す。
+// incl: その日の予定まで入った残高 / paid: 残高から直接引いた返済の累計 / checked: 差を確かめ終えた印
+const BALANCE_LOG_DAYS=400,GAP_MIN=1000;
+function balanceLogEntry(account){
+  const paid=(account.loanRepayments||[]).reduce((sum,item)=>sum+Number(item.amount),0);
+  return {date:account.balanceAsOf,balance:Number(account.balance)||0,...(account.balanceIncludesAsOfDay?{incl:true}:{}),...(paid?{paid}:{})};
+}
+// 1年より前は月の最後の記録だけ残す。差を数える起点（最初と、最後に確かめた記録）は消さない。
+function thinBalanceLog(log,today=todayStr()){
+  const limit=fmt(addDays(parseISO(today),-BALANCE_LOG_DAYS)),checked=log.findLastIndex(item=>item.checked);
+  return log.filter((item,index)=>!index||index===checked||item.date>=limit||item.date.slice(0,7)!==log[index+1]?.date.slice(0,7));
+}
+// 口座の変更前後を比べ、残高を入れ直した口座だけに記録を足す。記録ごと戻した「元に戻す」と、返済の反映では足さない。
+function logBalances(before,after){
+  const was=new Map(before.map(account=>[account.id,account]));
+  return after.map(account=>{
+    const old=was.get(account.id);
+    if(old===account||!validTxDate(account.balanceAsOf))return account;
+    if(!old)return account.balanceLog?account:{...account,balanceLog:[balanceLogEntry(account)]};
+    if(account.balanceLog!==old.balanceLog)return account;
+    if(account.balanceAsOf===old.balanceAsOf&&!!account.balanceIncludesAsOfDay===!!old.balanceIncludesAsOfDay&&
+      (Number(account.balance)===Number(old.balance)||account.loanRepayments!==old.loanRepayments))return account;
+    const log=(old.balanceLog||(validTxDate(old.balanceAsOf)?[balanceLogEntry(old)]:[])).filter(item=>item.date<=account.balanceAsOf);
+    const last=log.at(-1);
+    // 同じ日の打ち直しは上書きする。
+    return {...account,balanceLog:thinBalanceLog([...(last?.date===account.balanceAsOf&&!last.checked?log.slice(0,-1):log),balanceLogEntry(account)])};
+  });
+}
+function checkBalances(accounts,ids){
+  return accounts.map(account=>!ids.includes(account.id)||!account.balanceLog?.length?account:
+    {...account,balanceLog:account.balanceLog.map((item,index,log)=>index===log.length-1?{...item,checked:true}:item)});
+}
+// 残高に直接は反映していない返済。予定からは消えるので、口座から出たお金として別に数える。
+function unreflectedLoanPayments(account,txs,loans){
+  const reflected=new Set((account.loanRepayments||[]).map(item=>item.id));
+  return (loans||[]).flatMap(loan=>(loan.payments||[]).filter(item=>validTxDate(item.paidAt)&&!reflected.has(loanPaymentId(loan.id,item.id))&&
+    (item.accountId||txs.find(tx=>tx.id===loan.repaymentTransactionId)?.accountId||loan.repaymentAccountId)===account.id));
+}
+// 前に確かめた残高に、登録した取引を足し引きした額と、最新の残高との差。マイナスなら記録していない支出がある。
+function balanceGap(account,txs,loans,skippedKeys){
+  const log=account.balanceLog||[],last=log.at(-1),anchor=log[Math.max(0,log.findLastIndex(item=>item.checked))];
+  if(!last||anchor===last)return null;
+  const within=date=>(date>anchor.date||(date===anchor.date&&!anchor.incl))&&(date<last.date||(date===last.date&&!!last.incl));
+  const own=txs.filter(tx=>!tx.loanPayment&&[tx.accountId,tx.fromAccountId,tx.toAccountId].includes(account.id));
+  const start=parseISO(anchor.date),end=parseISO(last.date);
+  let expected=anchor.balance-((last.paid||0)-(anchor.paid||0));
+  balanceEvents(own,start,end,skippedKeys).forEach(ev=>{if(ev.aid===account.id&&within(fmt(ev.date)))expected+=ev.amt;});
+  unreflectedLoanPayments(account,txs,loans).forEach(item=>{if(within(item.paidAt))expected-=Number(item.amount);});
+  let gap=last.balance-expected;
+  // 「先に払った」予定は払った日が分からない。差を小さくするものだけ、この間に払ったとみなす。
+  if(skippedKeys?.size)balanceEvents(own,start,addDays(end,45),null).forEach(ev=>{
+    if(ev.aid===account.id&&skippedKeys.has(`${ev.tx.id}_${fmt(ev.date)}`)&&Math.abs(gap-ev.amt)<Math.abs(gap))gap-=ev.amt;
+  });
+  // 記録する日は前日。今日付けにすると、これからの予定に並んでしまう。
+  const yesterday=fmt(addDays(end,-1));
+  return {account,gap:Math.round(gap),start:anchor.date,end:last.date,date:last.incl&&!within(yesterday)?last.date:yesterday};
+}
+// 確かめたい差の一覧。同じ額の減りと増えが1組だけあれば、口座間の振替とみなす。
+function balanceGaps(accounts,txs,loans,skippedKeys){
+  const gaps=accounts.map(account=>balanceGap(account,txs,loans,skippedKeys)).filter(item=>item&&Math.abs(item.gap)>=GAP_MIN),used=new Set();
+  const same=value=>gaps.filter(item=>item.gap===value);
+  return gaps.flatMap(item=>{
+    if(used.has(item))return [];
+    const amount=Math.abs(item.gap),rest={amount,start:item.start,end:item.end,date:item.date};
+    if(same(item.gap).length===1&&same(-item.gap).length===1){
+      const other=same(-item.gap)[0],[from,to]=item.gap<0?[item,other]:[other,item];
+      used.add(other);
+      return [{...rest,type:'transfer',key:`${from.account.id}_${to.account.id}`,from:from.account,to:to.account,ids:[from.account.id,to.account.id],date:from.date<to.date?from.date:to.date}];
+    }
+    return [{...rest,type:item.gap<0?'expense':'income',key:item.account.id,account:item.account,ids:[item.account.id]}];
+  });
+}
+function gapTransaction(item,label=''){
+  const name=label.trim(),base={type:item.type,amount:item.amount,startDate:item.date,recurring:false,category:'その他'};
+  if(item.type==='transfer')return {...base,label:'資金振替',fromAccountId:item.from.id,toAccountId:item.to.id};
+  return {...base,label:name||(item.type==='expense'?'記録もれの支出':'記録もれの入金'),accountId:item.account.id,category:autoCategoryFor({type:item.type,category:'その他',label:''},name)};
+}
+// 過去の残高を、記録がある日はその額に合わせる。間の日は、直前の記録に取引を足し引きする。
+function applyBalanceLogs(rows,accounts,txs,loans,skippedKeys){
+  if(!rows.length)return rows;
+  const next=rows.map(row=>({...row}));
+  accounts.forEach(account=>{
+    const log=(account.balanceLog||[]).filter(item=>validTxDate(item.date)&&item.date<account.balanceAsOf);
+    if(!log.length)return;
+    const entries=new Map(log.map(item=>[item.date,item])),first=log[0].date<rows[0].date?log[0].date:rows[0].date,end=rows.at(-1).date;
+    const flows={},reflected={},add=(map,date,amount)=>{map[date]=(map[date]||0)+amount;};
+    balanceEvents(txs,parseISO(first),parseISO(end),skippedKeys).forEach(ev=>{if(ev.aid===account.id)add(ev.tx.loanPayment?reflected:flows,fmt(ev.date),ev.amt);});
+    unreflectedLoanPayments(account,txs,loans).forEach(item=>add(flows,item.paidAt,-Number(item.amount)));
+    const values={};let current=null;
+    for(let day=parseISO(first);fmt(day)<=end&&fmt(day)<account.balanceAsOf;day=addDays(day,1)){
+      const date=fmt(day),entry=entries.get(date);
+      if(entry)current=entry.balance+(entry.incl?0:flows[date]||0);
+      else if(current!==null)current+=(flows[date]||0)+(reflected[date]||0);
+      if(current!==null)values[date]=current;
+    }
+    // 最初の記録より前は、その額につながるように全体をずらす。
+    const joint=next.find(row=>row.date===log[0].date),shift=joint?values[log[0].date]-joint[account.id]:0;
+    next.forEach(row=>{if(values[row.date]!==undefined)row[account.id]=Math.round(values[row.date]);else if(row.date<log[0].date)row[account.id]=Math.round(row[account.id]+shift);});
+  });
+  next.forEach(row=>{row.total=accounts.reduce((sum,account)=>sum+row[account.id],0);});
+  return next;
+}
+
 // ─── Transaction List for Details ─────────────────────
 function buildTxList(txs, endD, skippedKeys) {
   const today=todayD();
@@ -744,8 +848,8 @@ function buildTxList(txs, endD, skippedKeys) {
 }
 
 // ─── Historical Forecast (past) ───────────────────────
-function buildHistoricalForecast(accounts, txs, startD, skippedKeys){
-  return buildBalanceRows(accounts,txs,startD,todayD(),skippedKeys);
+function buildHistoricalForecast(accounts, txs, startD, skippedKeys, loans=[]){
+  return applyBalanceLogs(buildBalanceRows(accounts,txs,startD,todayD(),skippedKeys),accounts,txs,loans,skippedKeys);
 }
 
 // ─── Past Transaction List ─────────────────────────────
@@ -1037,6 +1141,10 @@ function validateBackup(data){
   accounts.forEach(account=>{
     if(typeof account.name!=='string'||!account.name.trim())fail('口座名が不正です');
     optionalText(account,['bankName','color'],'口座');amount(account.balance,'口座残高',true);date(account.balanceAsOf,'残高基準日',true);
+    if(account.balanceLog!==undefined){
+      if(!Array.isArray(account.balanceLog))fail('残高の記録が不正です');
+      account.balanceLog.forEach(item=>{if(!isDataObject(item))fail('残高の記録が不正です');date(item.date,'残高の記録');amount(item.balance,'残高の記録',true);if(item.paid!==undefined)amount(item.paid,'残高の記録');});
+    }
     if(account.loanRepayments!==undefined)list(account.loanRepayments,'口座の返済履歴').forEach(item=>{amount(item.amount,'返済履歴');date(item.paidAt,'返済履歴');optionalText(item,['loanId','paymentId','label'],'返済履歴');});
   });
   transactions.forEach(tx=>{
@@ -1509,6 +1617,13 @@ function revertChanges(current,before,after){
       if(at>=0&&same(items[at],changed))items[at]=item;else missed++;
     }
   });
+  // その操作で足したものは取り除く。そのあと直していれば残す。
+  const known=new Set(before.map(item=>item.id));
+  after.filter(item=>!known.has(item.id)).forEach(item=>{
+    const at=items.findIndex(entry=>entry.id===item.id);
+    if(at<0)return;
+    if(same(items[at],item))items.splice(at,1);else missed++;
+  });
   return {items,missed};
 }
 const UNDO_MS=10000;
@@ -1707,6 +1822,57 @@ function SvgChart({ data, accounts, dark, onDateClick, hiddenAccIds, onToggleAcc
 const balanceStaleDays=account=>account.balanceAsOf&&validTxDate(account.balanceAsOf)?Math.round((todayD()-parseISO(account.balanceAsOf))/86400000):null;
 const accountTodayEvents=(account,txs,skippedKeys)=>balanceEvents(txs,todayD(),todayD(),skippedKeys).filter(ev=>ev.aid===account.id&&!ev.tx.loanPayment);
 
+// 残高と登録した取引の差を1件ずつ確かめ、取引として記録するか、そのままにするかを選ぶ。
+function GapDialog({items,onResolve,onClose}){
+  const [labels,setLabels]=useState({});
+  const dialogRef=useModalDialog(true,onClose);
+  const span=item=>`${item.start.slice(5).replace('-','/')}〜${item.end.slice(5).replace('-','/')}`;
+  return h('div',{className:'fixed inset-0 z-[200] flex items-center justify-center bg-black/50 dark:bg-black/70 px-4'},
+    h('section',{ref:dialogRef,role:'dialog','aria-modal':'true','aria-labelledby':'gap-title',className:'flex max-h-[85vh] w-full max-w-lg flex-col rounded-2xl bg-white dark:bg-gray-900 shadow-2xl'},
+      h('div',{className:'flex items-center justify-between gap-3 px-5 pt-4 pb-2'},
+        h('h3',{id:'gap-title',className:'text-base font-semibold text-gray-900 dark:text-gray-100'},'記録と残高の差'),
+        h('button',{type:'button','data-dialog-initial-focus':true,onClick:onClose,'aria-label':'閉じる',className:'rounded-lg px-2.5 py-1.5 text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800'},'✕')),
+      items.length===0
+        ?h('p',{className:'px-5 pb-6 pt-2 text-sm text-gray-600 dark:text-gray-300'},'残高と記録は合っています。')
+        :h('ul',{className:'divide-y divide-gray-100 dark:divide-gray-800 overflow-y-auto px-5 pb-3'},items.map(item=>h('li',{key:item.key,className:'py-3'},
+          h('div',{className:'flex items-baseline justify-between gap-3'},
+            h('p',{className:'min-w-0 text-sm font-semibold text-gray-900 dark:text-gray-100'},item.type==='transfer'?`${item.from.name} → ${item.to.name}`:item.account.name,
+              h('span',{className:'ml-2 text-xs font-medium text-gray-500 dark:text-gray-400'},span(item))),
+            h('p',{className:'whitespace-nowrap text-base font-bold tabular-nums text-gray-900 dark:text-gray-100'},h('span',{className:'mr-1.5 text-xs font-medium text-gray-500 dark:text-gray-400'},{expense:'支出',income:'入金',transfer:'振替'}[item.type]),`¥${item.amount.toLocaleString()}`)),
+          h('div',{className:'mt-2 flex flex-wrap items-center gap-2'},
+            item.type!=='transfer'&&h('input',{id:`gap-label-${item.key}`,type:'text',autoComplete:'off','aria-label':`${item.account.name}の差の内容`,placeholder:item.type==='expense'?'何に使いましたか（空欄でも可）':'何の入金ですか（空欄でも可）',value:labels[item.key]||'',
+              onChange:e=>{const text=e.target.value;setLabels(current=>({...current,[item.key]:text}));},
+              className:'min-w-0 flex-1 basis-48 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-gray-100'}),
+            h('div',{className:'ml-auto flex gap-2'},
+              h('button',{type:'button',onClick:()=>onResolve(item.ids,null),className:'rounded-lg px-3 py-2 text-xs font-semibold text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'},'記録しない'),
+              h('button',{type:'button',onClick:()=>onResolve(item.ids,gapTransaction(item,labels[item.key])),className:'rounded-lg bg-slate-900 dark:bg-white px-3 py-2 text-xs font-semibold text-white dark:text-slate-900'},'記録する')))))),
+      items.length>0&&h('p',{className:'border-t border-gray-100 dark:border-gray-800 px-5 py-3 text-xs text-gray-500 dark:text-gray-400'},'いくつかに分けたいときは「取引を追加」で入れてください。その分だけ差が減ります。')));
+}
+// 1つの口座の残高の記録。
+function BalanceLogDialog({account,onClose}){
+  const dialogRef=useModalDialog(true,onClose);
+  const log=account.balanceLog||[],yen=value=>`${value<0?'-':''}¥${Math.abs(value).toLocaleString()}`;
+  const times=log.map(item=>parseISO(item.date).getTime()),values=log.map(item=>item.balance);
+  const [t0,t1,low,high]=[Math.min(...times),Math.max(...times),Math.min(...values),Math.max(...values)];
+  const points=log.map((item,index)=>`${((times[index]-t0)/((t1-t0)||1)*100).toFixed(2)},${(36-(item.balance-low)/((high-low)||1)*32).toFixed(2)}`).join(' ');
+  return h('div',{className:'fixed inset-0 z-[200] flex items-center justify-center bg-black/50 dark:bg-black/70 px-4'},
+    h('section',{ref:dialogRef,role:'dialog','aria-modal':'true','aria-labelledby':'balance-log-title',className:'flex max-h-[85vh] w-full max-w-md flex-col rounded-2xl bg-white dark:bg-gray-900 shadow-2xl'},
+      h('div',{className:'flex items-center justify-between gap-3 px-5 pt-4 pb-2'},
+        h('h3',{id:'balance-log-title',className:'min-w-0 truncate text-base font-semibold text-gray-900 dark:text-gray-100'},`${account.name}の残高の記録`),
+        h('button',{type:'button','data-dialog-initial-focus':true,onClick:onClose,'aria-label':'閉じる',className:'rounded-lg px-2.5 py-1.5 text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800'},'✕')),
+      log.length>2&&t1>t0&&h('svg',{viewBox:'0 0 100 40',preserveAspectRatio:'none',role:'img','aria-label':`${log[0].date}から${log.at(-1).date}までの残高の動き`,className:'mx-5 mb-2 h-20 text-indigo-600 dark:text-indigo-400'},
+        h('polyline',{points,fill:'none',stroke:'currentColor',strokeWidth:2,strokeLinejoin:'round',vectorEffect:'non-scaling-stroke'})),
+      log.length===0
+        ?h('p',{className:'px-5 pb-6 pt-2 text-sm text-gray-600 dark:text-gray-300'},'次に残高を直したときから、ここに残ります。')
+        :h('ul',{className:'divide-y divide-gray-100 dark:divide-gray-800 overflow-y-auto px-5 pb-4'},log.map((item,index)=>{
+          const change=index?item.balance-log[index-1].balance:0;
+          return h('li',{key:index,className:'flex items-baseline gap-3 py-2 text-sm tabular-nums'},
+            h('span',{className:'text-gray-600 dark:text-gray-300'},fmtDisp(item.date)),
+            h('span',{className:'ml-auto font-semibold text-gray-900 dark:text-gray-100'},yen(item.balance)),
+            h('span',{className:`w-24 text-right text-xs ${change<0?'text-rose-600 dark:text-rose-400':change>0?'text-emerald-700 dark:text-emerald-400':'text-gray-500 dark:text-gray-400'}`},change?`${change>0?'+':''}${yen(change)}`:'—'));
+        }).reverse())));
+}
+
 function AccountManager({ accounts, onChange, addToast, todayBalances={}, todayEvents=()=>[], onUpdAccs, balancePasteNames }){
   const DEF={name:'',bankName:'',balance:'',color:COLORS[0],includesToday:false};
   const [form,setForm]=useState(DEF);
@@ -1716,6 +1882,8 @@ function AccountManager({ accounts, onChange, addToast, todayBalances={}, todayE
   const [confirmTarget,setConfirmTarget]=useState(null);
   // 残高の入力画面に出す口座。1口座だけ、またはすべて。
   const [balanceTargets,setBalanceTargets]=useState(null);
+  const [logId,setLogId]=useState(null);
+  const logAccount=accounts.find(account=>account.id===logId);
   const sf=(k,v)=>setForm(f=>({...f,[k]:v}));
   const editingAccount=editId?accounts.find(a=>a.id===editId):null;
 
@@ -1758,6 +1926,7 @@ function AccountManager({ accounts, onChange, addToast, todayBalances={}, todayE
   }
 
   return h('div',{className:'flex flex-col gap-6'},
+    logAccount&&h(BalanceLogDialog,{account:logAccount,onClose:()=>setLogId(null)}),
     confirmTarget&&h(ConfirmDialog,{
       title:'口座を削除',
       message:`「${confirmTarget.name}」を削除しますか？この操作は取り消せません。`,
@@ -1819,6 +1988,7 @@ function AccountManager({ accounts, onChange, addToast, todayBalances={}, todayE
           h(onUpdAccs?'button':'p',{...(onUpdAccs?{type:'button',onClick:()=>setBalanceTargets([a]),'aria-label':`${a.name}の残高を直す`,title:'押すと残高を直せます'}:{}),className:`${onUpdAccs?pressableCls+' mr-0 ':''}flex-shrink-0 text-lg font-bold tabular-nums ${today<0?'text-rose-600 dark:text-rose-400':'text-gray-900 dark:text-gray-100'}`},`${today<0?'-':''}¥${Math.abs(today).toLocaleString()}`),
           h(RowMenu,{label:`${a.name}のその他の操作`,items:[
             {label:'編集',note:'口座名・銀行名・色',run:()=>{startEdit(a);focusField('account-name');}},
+            {label:'残高の記録',note:'これまでに入れた残高',run:()=>setLogId(a.id)},
             {label:'削除',danger:true,run:()=>confirmDelete(a)}]})
         );
       }))
@@ -3490,7 +3660,7 @@ function TxManager({ accounts, txs, onChange, onDelete, addToast, withUndo=(mess
 // ─── 画面の並びと入力の補助 ─────────────────────────
 // ホームの「やること」。14日以内の期日があるものを先に、残高の更新などを次に、先の残高不足を最後に並べる。
 const TASK_SOON_DAYS=14;
-function homeTasks({shortfalls=[],bills=[],staleAccounts=[],unconfiguredRepayments=[],today=todayStr()}){
+function homeTasks({shortfalls=[],bills=[],staleAccounts=[],gaps=[],unconfiguredRepayments=[],today=todayStr()}){
   const limit=fmt(addDays(parseISO(today),TASK_SOON_DAYS));
   const byDate=(a,b)=>a.date.localeCompare(b.date);
   const dated=[
@@ -3500,6 +3670,7 @@ function homeTasks({shortfalls=[],bills=[],staleAccounts=[],unconfiguredRepaymen
   return [
     ...dated.filter(task=>task.date<=limit),
     ...(staleAccounts.length?[{kind:'stale',accounts:staleAccounts}]:[]),
+    ...(gaps.length?[{kind:'gap',gaps}]:[]),
     ...(unconfiguredRepayments.length?[{kind:'repayment',count:unconfiguredRepayments.length}]:[]),
     ...dated.filter(task=>task.date>limit)
   ];
@@ -3852,7 +4023,7 @@ function BalanceTable({ accounts, fData, txEventMap, onCellClick, onSkip, onEdit
             )
           ),
           visibleAccounts.length>0&&h('tr',{className:'font-bold border-t-2 border-indigo-200 dark:border-indigo-800'},
-            h('td',{className:'px-3 sm:px-4 py-3 whitespace-nowrap border-r border-gray-200 dark:border-gray-700 sticky left-0 z-10 text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/30'},visibleAccounts.length===accounts.length?'合計':'表示口座合計'),
+            h('td',{className:'px-3 sm:px-4 py-3 whitespace-nowrap border-r border-gray-200 dark:border-gray-700 sticky left-0 z-10 text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950'},visibleAccounts.length===accounts.length?'合計':'表示口座合計'),
             cols.map((col,ci)=>{
               const val=visibleAccounts.reduce((sum,a)=>sum+(col[a.id]??0),0);
               const prevVal=ci>0?visibleAccounts.reduce((sum,a)=>sum+(cols[ci-1][a.id]??0),0):val;
@@ -4556,7 +4727,7 @@ function MonthBreakdownCard({ actual, forecast }){
 }
 
 // ─── Dashboard ───────────────────────────────────────
-function Dashboard({ accounts, txs, loans, dark, lowBalance=0, onLowBalanceChange, onAddTx, onBorrow, onUpdAcc, onUpdAccs, onUpdTx, onUpdAmounts, onNavigate, skippedOccurrences, onSkip, onRestore, onDeleteTx, investmentData, balancePasteNames }){
+function Dashboard({ accounts, txs, loans, dark, lowBalance=0, onLowBalanceChange, onAddTx, onBorrow, onUpdAcc, onUpdAccs, onUpdTx, onUpdAmounts, onNavigate, skippedOccurrences, onSkip, onRestore, onDeleteTx, investmentData, balancePasteNames, onResolveGap }){
   const [pIdx,setPIdx]=useState(3);
   const [addDate,setAddDate]=useState(null);
   const [addAccId,setAddAccId]=useState(null);
@@ -4566,6 +4737,7 @@ function Dashboard({ accounts, txs, loans, dark, lowBalance=0, onLowBalanceChang
   const [editIncl,setEditIncl]=useState(false);
   const [editStartBal,setEditStartBal]=useState('');
   const [bulkOpen,setBulkOpen]=useState(false);
+  const [gapOpen,setGapOpen]=useState(false);
   // 残高不足への対処の確認ダイアログ。
   const [remedy,setRemedy]=useState(null);
   const [lineDraft,setLineDraft]=useState(null);
@@ -4620,9 +4792,9 @@ function Dashboard({ accounts, txs, loans, dark, lowBalance=0, onLowBalanceChang
   },[pIdx,isPast]);
   const fullData=useMemo(()=>{
     if(!accounts.length) return [];
-    if(isPast) return buildHistoricalForecast(accounts,txs,startD,skippedKeys);
+    if(isPast) return buildHistoricalForecast(accounts,txs,startD,skippedKeys,loans);
     return buildForecast(accounts,txs,endD,skippedKeys);
-  },[accounts,txs,startD,endD,isPast,skippedKeys]);
+  },[accounts,txs,loans,startD,endD,isPast,skippedKeys]);
   const fData=useMemo(()=>{
     const absMons=Math.abs(PERIODS[pIdx].months);
     const step=absMons<=1?1:absMons<=3?3:7;
@@ -4725,7 +4897,9 @@ function Dashboard({ accounts, txs, loans, dark, lowBalance=0, onLowBalanceChang
   };
   const currentSalaryNet=currentSalary.reduce((sum,tx)=>sum+Number(tx.amount||0),0);
   const unconfiguredRepayments=(loans||[]).filter(loan=>!loanRepaymentStatus(loan,txs,accounts).ready);
+  const gaps=useMemo(()=>onResolveGap?balanceGaps(accounts,txs,loans,skippedKeys):[],[accounts,txs,loans,skippedKeys,!!onResolveGap]);
   const tasks=homeTasks({
+    gaps,
     shortfalls,bills:onUpdTx?unconfirmedBills:[],
     staleAccounts:onUpdAcc?staleAccounts:[],unconfiguredRepayments
   });
@@ -4753,6 +4927,12 @@ function Dashboard({ accounts, txs, loans, dark, lowBalance=0, onLowBalanceChang
     if(task.kind==='stale')return {key:'stale',badge:'残高',badgeCls:'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300',
       text:`${task.accounts.length}口座の残高が${STALE_BALANCE_DAYS}日以上更新されていません（${task.accounts.map(a=>a.name).join('・')}）`,
       action:{label:'残高を直す',run:()=>setBulkOpen(true)}};
+    if(task.kind==='gap'){
+      const [item]=task.gaps,one=task.gaps.length===1;
+      return {key:'gap',badge:'記録もれ',badgeCls:'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200',
+        text:!one?`${task.gaps.length}件、残高と記録が合いません`:item.type==='transfer'?`${item.from.name}から${item.to.name}への振替が未登録のようです`:`${item.account.name}に記録していない${item.type==='expense'?'支出':'入金'}があります`,
+        value:one?`¥${item.amount.toLocaleString()}`:undefined,action:{label:'確かめる',run:()=>setGapOpen(true)}};
+    }
     return {key:'repayment',badge:'返済',badgeCls:'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300',
       text:`借入返済${task.count}件が未反映です。返済元口座・日付を設定してください。`,action:onNavigate&&{label:'借入で設定',run:()=>onNavigate('loans')}};
   }
@@ -4840,6 +5020,7 @@ function Dashboard({ accounts, txs, loans, dark, lowBalance=0, onLowBalanceChang
           tileNote(`投資 ¥${Math.round(latestInvestment||0).toLocaleString()}・借入 ¥${Math.round(totalDebt).toLocaleString()}`))
       )
     ),
+    gapOpen&&h(GapDialog,{items:gaps,onResolve:onResolveGap,onClose:()=>setGapOpen(false)}),
     bulkOpen&&h(BulkBalanceDialog,{accounts,estimates:Object.fromEntries(accounts.map(account=>[account.id,todayBalance(account)])),todayEvents:todayEventsFor,staleDays,pasteNames:balancePasteNames,onSave:saveBulkBalances,onClose:()=>setBulkOpen(false)}),
     accounts.length>0&&h('div',{className:'grid lg:grid-cols-2 gap-3 items-start'},
       h('section',{className:cardCls+' min-w-0 px-4 py-3','aria-labelledby':'home-tasks-title'},
@@ -4964,7 +5145,7 @@ function Dashboard({ accounts, txs, loans, dark, lowBalance=0, onLowBalanceChang
       ),
       h('div',{className:'border-t border-gray-100 dark:border-gray-700 p-5'},
         isPast
-          ?h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mb-3'},'定期取引から逆算した過去の残高推移です')
+          ?h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mb-3'},'記録した残高と、登録した取引をもとにしています')
           :onAddTx&&h('p',{className:'text-xs text-gray-500 dark:text-gray-400 mb-3'},'グラフをクリックするとその日付で取引を追加できます'),
         h(SvgChart,{data:fData,accounts,dark,onDateClick:(!isPast&&onAddTx)?setAddDate:undefined,hiddenAccIds,onToggleAcc:toggleAccId})
       )
@@ -6681,7 +6862,7 @@ function App({userEmail}={}){
       if(changed.some(key=>pending.includes(key)))setSyncStatus({state:'conflict',message:'他の端末で更新されています。どちらを残すか選んでください'});
     }catch{}
   }
-  function updAcc(next){const value=typeof next==='function'?next(accountsRef.current):next;accountsRef.current=value;setAccounts(value);persist('accounts',value);}
+  function updAcc(next){const value=logBalances(accountsRef.current,typeof next==='function'?next(accountsRef.current):next);accountsRef.current=value;setAccounts(value);persist('accounts',value);}
   function updTxs(next){const value=typeof next==='function'?next(txsRef.current):next;txsRef.current=value;setTxs(value);persist('transactions',value);}
   function updLoans(next){const value=typeof next==='function'?next(loansRef.current):next;loansRef.current=value;setLoans(value);persist('loans',value);}
   function applyPayment(loanId,paymentId,accountId){
@@ -6982,6 +7163,10 @@ function App({userEmail}={}){
         onUpdAmounts:list=>withUndo(`${list.length}件の金額を直しました`,()=>updTxs(current=>applyOccurrenceAmounts(current,list))),
         onUpdAcc:updated=>saveBalances([updated]),
         onUpdAccs:saveBalances,
+        onResolveGap:(ids,tx)=>withUndo(tx?`「${tx.label}」¥${tx.amount.toLocaleString()} を記録しました`:'この差は記録しません',()=>{
+          if(tx)updTxs(current=>[...current,{...tx,id:genId()}]);
+          updAcc(current=>checkBalances(current,ids));
+        }),
         onNavigate:setActiveView,
         skippedOccurrences,
         onSkip:handleSkip,
