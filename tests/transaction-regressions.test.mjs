@@ -253,9 +253,8 @@ test('残高編集では空欄を保存できず、0円は保存できる', () =
     app.resetHooks();
     return app.evaluate('Dashboard({accounts:[testAccount],txs:[],loans:[],dark:false,onAddTx:null,onUpdAcc,onUpdTx:null,onNavigate:null,skippedOccurrences:[],onSkip:null,onRestore:null,onDeleteTx:null,investmentData:null})');
   };
-  const edit = findElement(render(), node => node.type === 'button' && node.props['aria-label'] === 'テスト口座の残高を直す');
-  assert.ok(edit);
-  edit.props.onClick();
+  // 残高は、残高表の「今日」の列から直す。
+  findNode(render(), 'BalanceTable').props.onEditBalance(account);
   const input = findElement(render(), node => node.type === 'input' && node.props['aria-label'] === 'テスト口座の現在残高');
   assert.ok(input);
   input.props.onChange({ target: { value: '' } });
@@ -297,7 +296,7 @@ test('同じ残高を保存しても残高基準日を変更しない', () => {
     app.resetHooks();
     return app.evaluate('Dashboard({accounts:[testAccount],txs:[],loans:[],dark:false,onUpdAcc,onUpdTx:null,onNavigate:null,skippedOccurrences:[],onSkip:null,onRestore:null,onDeleteTx:null,investmentData:null})');
   };
-  findElement(render(), node => node.type === 'button' && node.props['aria-label'] === '銀行Aの残高を直す').props.onClick();
+  findNode(render(), 'BalanceTable').props.onEditBalance(app.context.testAccount);
   findElement(render(), node => node.type === 'button' && node.props.children.includes('保存')).props.onClick();
   assert.equal(updated, undefined);
 });
@@ -614,7 +613,7 @@ test('前回と同じ残高を入力し直すと、今日を基準日にして�
     app.resetHooks();
     return app.evaluate('Dashboard({accounts:[testAccount],txs:testTxs,loans:[],dark:false,onUpdAcc,onUpdTx:null,onNavigate:null,skippedOccurrences:[],onSkip:null,onRestore:null,onDeleteTx:null,investmentData:null})');
   };
-  findElement(render(), node => node.type === 'button' && node.props['aria-label'] === '銀行Aの残高を直す').props.onClick();
+  findNode(render(), 'BalanceTable').props.onEditBalance(app.context.testAccount);
   const input = findElement(render(), node => node.type === 'input' && node.props['aria-label'] === '銀行Aの現在残高');
   assert.equal(input.props.value, '70000');
   input.props.onChange({ target: { value: '100000' } });

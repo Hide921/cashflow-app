@@ -12,7 +12,7 @@ npm run check
 
 テストとHTML内JavaScriptの構文検査を行い、配布用ファイルを `dist/` に出力します。検証と静的ビルドには外部パッケージは不要です。GitHub Actionsでもpush・PRごとに同じチェックを実行します。
 
-`index.html` を変えたら `npm run css` を実行し、`app.css` も一緒にコミットしてください。使っているクラスだけを集めたスタイルを作り直し、読み込み先の版番号も合わせます（忘れると `npm run check` が失敗します）。React・Supabaseは `vendor/` に版番号付きで置いています。
+`index.html` か `tailwind.config.cjs` を変えたら `npm run css` を実行し、`app.css` も一緒にコミットしてください。使っているクラスだけを集めたスタイルを作り直し、読み込み先の版番号も合わせます（忘れると `npm run check` が失敗します）。React・Supabaseは `vendor/` に版番号付きで置いています。
 
 ブラウザの確認は、PlaywrightとMicrosoft Edgeを利用できる環境で `node scripts/browser-smoke.mjs` を実行します。Playwrightが別の場所にある場合は `PLAYWRIGHT_PATH`、Chromeを使う場合は `BROWSER_CHANNEL=chrome` を指定します。実データの代わりに架空の口座・給与を使い、クラウド・価格APIへの通信を遮断します。画面画像はGit管理外の `.artifacts/` に保存します。
 

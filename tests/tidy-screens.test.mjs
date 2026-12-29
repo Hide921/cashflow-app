@@ -69,7 +69,7 @@ test('口座を隠しているあいだは、隠していることが見える',
 test('ホームは短い補足だけを出し、残高の古さと入力額は残す', () => {
   const page = appContext(), tx = { id: 'book', label: '書籍', type: 'expense', amount: 2200, accountId: 'a', recurring: false, startDate: shift(0), category: '娯楽' };
   const tree = page.render('Dashboard', { accounts, txs: [tx], loans: [], onUpdAcc() {}, onUpdAccs() {}, onNavigate() {}, onAddTx() {}, onUpdTx() {}, skippedKeys: new Set() });
-  const text = textOf(tree);
+  const text = textOf(tree) + textOf(appContext().render('BalanceTable', named(tree, 'BalanceTable').props));
   assert.doesNotMatch(text, /過ぎた予定はそのまま|未反映の予定|押すと直せます|今月の手取り/);
   assert.match(text, /6日前/);
   assert.match(text, /入力 ¥100,000/);
