@@ -150,15 +150,13 @@ test('ホームは使えるお金、残高の線、やること、残高表の�
   assert.equal(named(tree, 'BalanceTable').props.accounts.length, 2);
 });
 
-test('緑の配色は全画面に当たり、投資の中身だけ元の配色のままにする', () => {
-  assert.match(html, /return h\('div',\{className:`theme-line min-h-screen /);
-  assert.match(html, /h\('main',\{className:activeView==='investments'\?'theme-base /);
-  const config = readFileSync(new URL('../tailwind.config.cjs', import.meta.url), 'utf8');
-  assert.match(config, /':root,\.theme-base':variables\(colors\)/);
+test('緑の配色は、投資も含めて全画面に当たる', () => {
+  assert.match(html, /return h\('div',\{className:'theme-line min-h-screen /);
+  assert.doesNotMatch(html, /theme-base/);
 });
 
-test('投資以外の画面は、緑・灰・赤のほかに飾りの色を使わない', () => {
-  const own = html.slice(html.indexOf('// ─── Toast notification system'), html.indexOf('function BuyCalculator'));
+test('どの画面も、緑・灰・赤のほかに飾りの色を使わない', () => {
+  const own = html.slice(html.indexOf('// ─── Toast notification system'), html.indexOf('ReactDOM.createRoot('));
   assert.ok(own.length > 100000);
   assert.deepEqual([...new Set(own.match(/\b(?:bg|text|border|ring)-(?:slate|amber|orange|yellow|purple|violet|sky|blue)-\d+/g) || [])], []);
   assert.doesNotMatch(own, /\bcardCls\b/);
