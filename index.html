@@ -22,7 +22,7 @@
     html{font-family:'Inter','Hiragino Sans','Noto Sans JP','Yu Gothic UI',system-ui,sans-serif}
     body{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}
     .splash-bar{width:7rem;height:3px;margin:1.25rem auto 0;border-radius:9px;overflow:hidden;background:rgba(148,163,184,.3)}
-    .splash-bar::after{content:'';display:block;width:40%;height:100%;border-radius:9px;background:#34d399;animation:splash 1.1s ease-in-out infinite}
+    .splash-bar::after{content:'';display:block;width:40%;height:100%;border-radius:9px;background:#1b8a66;animation:splash 1.1s ease-in-out infinite}
     @keyframes splash{from{transform:translateX(-110%)}to{transform:translateX(270%)}}
     .splash-help{visibility:hidden;animation:splash-help .3s 8s forwards}
     @keyframes splash-help{to{visibility:visible}}
@@ -33,8 +33,8 @@
     html{color-scheme:light;scroll-padding-bottom:6rem}
     html.dark{color-scheme:dark}
     button,a,summary,[role=button]{touch-action:manipulation}
-    button:focus-visible,a:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:3px solid #6366f1;outline-offset:3px}
-    .dark button:focus-visible,.dark a:focus-visible,.dark summary:focus-visible,.dark [tabindex]:focus-visible{outline-color:#a5b4fc}
+    button:focus-visible,a:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:3px solid rgb(var(--indigo-500));outline-offset:3px}
+    .dark button:focus-visible,.dark a:focus-visible,.dark summary:focus-visible,.dark [tabindex]:focus-visible{outline-color:rgb(var(--indigo-300))}
     [role=dialog],[role=alertdialog]{overscroll-behavior:contain}
     .balance-line{stroke-dasharray:1;animation:balance-line .8s ease-out}
     @keyframes balance-line{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
@@ -48,12 +48,12 @@
     @media (pointer:coarse){button:not([role=tab]),summary{min-height:44px}input:not([type=checkbox]):not([type=radio]),select,textarea{font-size:16px!important}}
     @media (prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:0.01ms!important;animation-iteration-count:1!important;transition-duration:0.01ms!important}}
   </style>
-  <link rel="stylesheet" href="./app.css?v=9ad9e497f1" />
+  <link rel="stylesheet" href="./app.css?v=1ef61fd208" />
 </head>
 <body class="min-h-screen">
 <!-- Apply dark class before React renders to avoid flash -->
-<script>try{if(localStorage.getItem('cf_dark')==='1'){document.documentElement.classList.add('dark');document.querySelector('meta[name=theme-color]').content='#111827'}}catch{}</script>
-<div id="root"><div class="min-h-screen bg-[#f7f7f5] dark:bg-gray-950 flex flex-col items-center justify-center px-6 text-center"><div class="w-14 h-14 rounded-2xl bg-slate-900 dark:bg-slate-100 flex items-center justify-center text-2xl font-bold text-white dark:text-slate-950" aria-hidden="true">¥</div><div class="splash-bar" role="status" aria-label="読み込んでいます"></div><div class="splash-help mt-8 text-sm text-gray-600 dark:text-gray-300"><p>時間がかかっています。通信状況を確認してください。</p><button onclick="location.reload()" class="mt-3 rounded-xl border border-gray-300 dark:border-gray-600 px-5 py-2.5 font-semibold">再読み込み</button></div></div></div>
+<script>try{if(localStorage.getItem('cf_dark')==='1'){document.documentElement.classList.add('dark');document.querySelector('meta[name=theme-color]').content='#101a16'}}catch{}</script>
+<div id="root"><div class="theme-line min-h-screen bg-gray-50 dark:bg-gray-950 flex flex-col items-center justify-center px-6 text-center"><div class="w-14 h-14 rounded-2xl bg-indigo-600 flex items-center justify-center text-2xl font-bold text-white" aria-hidden="true">¥</div><div class="splash-bar" role="status" aria-label="読み込んでいます"></div><div class="splash-help mt-8 text-sm text-gray-600 dark:text-gray-300"><p>時間がかかっています。通信状況を確認してください。</p><button onclick="location.reload()" class="mt-3 rounded-lg border border-gray-300 dark:border-gray-600 px-5 py-2.5 font-semibold">再読み込み</button></div></div></div>
 <script>
 const { useState, useEffect, useMemo, useRef, createElement: h } = React;
 
@@ -1543,7 +1543,7 @@ function transactionsFromCsv(text,accounts){
 const inputCls='w-full border border-gray-200 dark:border-gray-600 rounded-xl px-3 py-2.5 text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 placeholder-gray-500 dark:placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-gray-900 dark:focus:ring-white/30 transition-shadow';
 const selectCls='w-full border border-gray-200 dark:border-gray-600 rounded-xl px-3 py-2.5 text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-gray-900 dark:focus:ring-white/30 transition-shadow';
 const labelCls='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1';
-// cardCls は投資とログインの画面だけで使う。ほかの画面の枠は panelCls。
+// cardCls は投資の画面だけで使う。ほかの画面の枠は panelCls。
 const cardCls='bg-white dark:bg-gray-800 rounded-2xl shadow-[0_1px_8px_rgba(0,0,0,0.06)] dark:shadow-none border border-gray-100 dark:border-gray-700/60';
 const panelCls='bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700';
 // 色の決まり: 緑（indigo・emerald）が基本の1色。赤は不足・警告・エラー・削除だけ。支出や振替の金額は普通の文字色にする。
@@ -6616,27 +6616,27 @@ function AuthScreen({mode,onDone}){
     }catch{setError('通信できませんでした。接続を確認して再試行してください。');}
     finally{setBusy(false);}
   }
-  return h('div',{className:'min-h-screen bg-[#f7f7f5] dark:bg-gray-950 flex items-center justify-center px-4'},
-    h('form',{onSubmit:submit,className:cardCls+' w-full max-w-sm p-6 space-y-4'},
+  return h('div',{className:'theme-line min-h-screen bg-gray-50 dark:bg-gray-950 flex items-center justify-center px-4'},
+    h('form',{onSubmit:submit,className:panelCls+' w-full max-w-sm p-6 space-y-4'},
       h('div',{className:'flex items-center gap-2.5'},
-        h('div',{className:'w-9 h-9 bg-slate-900 dark:bg-slate-100 rounded-xl flex items-center justify-center'},h('span',{className:'text-base font-bold text-white dark:text-slate-950'},'¥')),
+        h('div',{className:'w-9 h-9 bg-indigo-600 rounded-xl flex items-center justify-center'},h('span',{className:'text-base font-bold text-white'},'¥')),
         h('h1',{className:'text-lg font-bold text-gray-900 dark:text-gray-100'},recovery?'新しいパスワード':'Cashflow にログイン')
       ),
       !recovery&&h('div',null,h('label',{htmlFor:'login-email',className:labelCls},'メールアドレス'),h('input',{id:'login-email',type:'email',autoComplete:'username',className:inputCls,value:email,onChange:e=>setEmail(e.target.value)})),
       h('div',null,h('label',{htmlFor:'login-password',className:labelCls},recovery?'新しいパスワード（8文字以上）':'パスワード'),h('input',{id:'login-password',type:'password',autoComplete:recovery?'new-password':'current-password',className:inputCls,value:password,onChange:e=>setPassword(e.target.value)})),
       error&&h('p',{role:'alert',className:'text-sm text-rose-600 dark:text-rose-400'},error),
       info&&h('p',{className:'text-sm text-emerald-700 dark:text-emerald-400'},info),
-      h('button',{type:'submit',disabled:busy,className:'w-full rounded-xl bg-slate-900 dark:bg-white py-2.5 text-sm font-semibold text-white dark:text-slate-900 disabled:opacity-50'},busy?'処理中…':recovery?'パスワードを変更':'ログイン'),
+      h('button',{type:'submit',disabled:busy,className:'w-full rounded-lg bg-indigo-600 hover:bg-indigo-700 py-2.5 text-sm font-semibold text-white disabled:opacity-50'},busy?'処理中…':recovery?'パスワードを変更':'ログイン'),
       !recovery&&h('button',{type:'button',disabled:busy,onClick:forgot,className:'w-full text-xs text-gray-500 dark:text-gray-400 hover:underline disabled:opacity-50'},'パスワードを忘れた場合')
     )
   );
 }
 function Splash(){
-  return h('div',{className:'min-h-screen bg-[#f7f7f5] dark:bg-gray-950 flex flex-col items-center justify-center px-6 text-center'},
-    h('div',{className:'w-14 h-14 rounded-2xl bg-slate-900 dark:bg-slate-100 flex items-center justify-center text-2xl font-bold text-white dark:text-slate-950','aria-hidden':true},'¥'),
+  return h('div',{className:'theme-line min-h-screen bg-gray-50 dark:bg-gray-950 flex flex-col items-center justify-center px-6 text-center'},
+    h('div',{className:'w-14 h-14 rounded-2xl bg-indigo-600 flex items-center justify-center text-2xl font-bold text-white','aria-hidden':true},'¥'),
     h('div',{className:'splash-bar',role:'status','aria-label':'読み込んでいます'}),
     h('div',{className:'splash-help mt-8 text-sm text-gray-600 dark:text-gray-300'},h('p',null,'時間がかかっています。通信状況を確認してください。'),
-      h('button',{type:'button',onClick:()=>window.location.reload(),className:'mt-3 rounded-xl border border-gray-300 dark:border-gray-600 px-5 py-2.5 font-semibold'},'再読み込み')));
+      h('button',{type:'button',onClick:()=>window.location.reload(),className:'mt-3 rounded-lg border border-gray-300 dark:border-gray-600 px-5 py-2.5 font-semibold'},'再読み込み')));
 }
 function AuthGate(){
   const [state,setState]=useState({checking:true,session:null,recovery:false,error:''});
@@ -6667,17 +6667,17 @@ function AuthGate(){
     return()=>{alive=false;listener?.subscription?.unsubscribe();};
   },[revision]);
   if(state.checking)return h(Splash);
-  if(state.error)return h('div',{className:'min-h-screen bg-[#f7f7f5] dark:bg-gray-950 flex flex-col items-center justify-center gap-4 p-6'},h('p',{role:'alert',className:'text-gray-800 dark:text-gray-200'},state.error),h('button',{onClick:()=>{setState(current=>({...current,checking:true,error:''}));setRevision(n=>n+1);},className:'rounded-xl bg-indigo-600 px-5 py-3 text-white'},'再試行'));
+  if(state.error)return h('div',{className:'theme-line min-h-screen bg-gray-50 dark:bg-gray-950 flex flex-col items-center justify-center gap-4 p-6'},h('p',{role:'alert',className:'text-gray-800 dark:text-gray-200'},state.error),h('button',{onClick:()=>{setState(current=>({...current,checking:true,error:''}));setRevision(n=>n+1);},className:'rounded-lg bg-indigo-600 hover:bg-indigo-700 px-5 py-3 text-white'},'再試行'));
   if(state.recovery)return h(AuthScreen,{mode:'recovery',onDone:()=>setState(current=>({...current,recovery:false}))});
   if(!state.session)return h(AuthScreen,{mode:'login'});
   const userId=state.session.user.id;
-  if(window.CashflowStorage.needsLegacyChoice(userId))return h('main',{className:'min-h-screen bg-[#f7f7f5] dark:bg-gray-950 flex items-center justify-center p-4'},
-    h('section',{className:cardCls+' max-w-lg p-6 space-y-4 text-gray-800 dark:text-gray-100'},
+  if(window.CashflowStorage.needsLegacyChoice(userId))return h('main',{className:'theme-line min-h-screen bg-gray-50 dark:bg-gray-950 flex items-center justify-center p-4'},
+    h('section',{className:panelCls+' max-w-lg p-6 space-y-4 text-gray-800 dark:text-gray-100'},
       h('h1',{className:'text-lg font-bold'},'端末データを引き継ぐ'),
       h('p',{className:'text-sm break-all'},`ログイン中: ${state.session.user.email||userId}`),
       h('p',{className:'text-sm'},'このブラウザに以前のデータがあります。このアカウントのデータであることを確認して引き継いでください。未同期の変更も含まれます。'),
-      h('button',{className:'w-full rounded-xl bg-indigo-600 px-4 py-3 font-semibold text-white',onClick:()=>{try{window.CashflowStorage.resolveLegacy(userId,true);setRevision(n=>n+1);}catch{setState(current=>({...current,error:'端末データを保存できません。空き容量を確認してください。'}));}}},'このアカウントのデータとして引き継ぐ'),
-      h('button',{className:'w-full rounded-xl border border-gray-300 dark:border-gray-600 px-4 py-3 text-sm',onClick:()=>{try{window.CashflowStorage.resolveLegacy(userId,false);setRevision(n=>n+1);}catch{setState(current=>({...current,error:'端末に設定を保存できませんでした。'}));}}},'クラウドのデータで始める'),
+      h('button',{className:'w-full rounded-lg bg-indigo-600 hover:bg-indigo-700 px-4 py-3 font-semibold text-white',onClick:()=>{try{window.CashflowStorage.resolveLegacy(userId,true);setRevision(n=>n+1);}catch{setState(current=>({...current,error:'端末データを保存できません。空き容量を確認してください。'}));}}},'このアカウントのデータとして引き継ぐ'),
+      h('button',{className:'w-full rounded-lg border border-gray-300 dark:border-gray-600 px-4 py-3 text-sm',onClick:()=>{try{window.CashflowStorage.resolveLegacy(userId,false);setRevision(n=>n+1);}catch{setState(current=>({...current,error:'端末に設定を保存できませんでした。'}));}}},'クラウドのデータで始める'),
       h('p',{className:'text-xs text-gray-500 dark:text-gray-400'},'以前のデータは端末に残ります。必要なら先に控えを保存できます。'),
       h('button',{className:'text-sm underline text-indigo-700 dark:text-indigo-300',onClick:()=>downloadBlob(`cashflow_legacy_${todayStr()}.json`,JSON.stringify({version:1,format:'cashflow-legacy-storage',storage:window.CashflowStorage.legacySnapshot()},null,2),'application/json')},'以前の端末データの控えを保存')));
   return h(App,{key:userId,userEmail:state.session.user?.email||''});
@@ -7305,11 +7305,11 @@ const AppErrorBoundary=React.Component&&class extends React.Component{
   static getDerivedStateFromError(){return {failed:true};}
   render(){
     if(!this.state.failed)return this.props.children;
-    return h('main',{className:'min-h-screen bg-[#f7f7f5] dark:bg-gray-950 flex items-center justify-center p-5'},h('section',{role:'alert',className:cardCls+' max-w-lg p-6 space-y-4 text-gray-800 dark:text-gray-100'},
+    return h('main',{className:'theme-line min-h-screen bg-gray-50 dark:bg-gray-950 flex items-center justify-center p-5'},h('section',{role:'alert',className:panelCls+' max-w-lg p-6 space-y-4 text-gray-800 dark:text-gray-100'},
       h('h1',{className:'text-lg font-bold'},'画面を表示できませんでした'),
       h('p',{className:'text-sm'},'保存済みのデータは削除していません。端末に保存された内容の控えを取り、ページを再読み込みしてください。'),
-      h('button',{className:'rounded-xl border border-gray-300 dark:border-gray-600 px-4 py-3 mr-2',onClick:()=>downloadBlob(`cashflow_recovery_${todayStr()}.json`,JSON.stringify({cache:readLocalCache(),pending:readPending()},null,2),'application/json')},'保存データの控え'),
-      h('button',{className:'rounded-xl bg-indigo-600 text-white px-4 py-3',onClick:()=>window.location.reload()},'再読み込み')));
+      h('button',{className:'rounded-lg border border-gray-300 dark:border-gray-600 px-4 py-3 mr-2',onClick:()=>downloadBlob(`cashflow_recovery_${todayStr()}.json`,JSON.stringify({cache:readLocalCache(),pending:readPending()},null,2),'application/json')},'保存データの控え'),
+      h('button',{className:'rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-3',onClick:()=>window.location.reload()},'再読み込み')));
   }
 };
 ReactDOM.createRoot(document.getElementById('root')).render(h(React.StrictMode,null,h(AppErrorBoundary,null,h(AuthGate))));

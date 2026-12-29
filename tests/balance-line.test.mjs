@@ -178,3 +178,14 @@ test('ホームの取引明細は、支出を含んでいても表示できる',
   assert.equal(cost.length, 1);
   assert.doesNotMatch(cost[0].props.className, /rose|red/);
 });
+
+test('ログイン前の画面と起動画面も緑の見た目にする', () => {
+  const boot = html.slice(html.indexOf('<div id="root">'), html.indexOf('<script>', html.indexOf('<div id="root">')));
+  const before = html.slice(html.indexOf('function AuthScreen('), html.indexOf('async function signOut()'));
+  const failed = html.slice(html.indexOf('const AppErrorBoundary='), html.indexOf('ReactDOM.createRoot('));
+  for (const part of [boot, before, failed]) {
+    assert.doesNotMatch(part, /slate-|#f7f7f5|\bcardCls\b/);
+    assert.equal((part.match(/min-h-screen/g) || []).length, (part.match(/theme-line min-h-screen/g) || []).length);
+  }
+  assert.match(boot, /bg-indigo-600/);
+});
