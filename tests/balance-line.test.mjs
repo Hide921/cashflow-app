@@ -150,7 +150,31 @@ test('ホームは使えるお金、残高の線、やること、残高表の�
   assert.equal(named(tree, 'BalanceTable').props.accounts.length, 2);
 });
 
-test('緑の配色はホームだけに当たる', () => {
-  assert.equal(fn('usesLineTheme')('home'), true);
-  for (const view of ['transactions', 'salary', 'accounts', 'investments', 'loans', 'analysis']) assert.equal(fn('usesLineTheme')(view), false);
+test('緑の配色は全画面に当たり、投資の中身だけ元の配色のままにする', () => {
+  assert.match(html, /return h\('div',\{className:`theme-line min-h-screen /);
+  assert.match(html, /h\('main',\{className:activeView==='investments'\?'theme-base /);
+  const config = readFileSync(new URL('../tailwind.config.cjs', import.meta.url), 'utf8');
+  assert.match(config, /':root,\.theme-base':variables\(colors\)/);
+});
+
+test('投資以外の画面は、緑・灰・赤のほかに飾りの色を使わない', () => {
+  const own = html.slice(html.indexOf('// ─── Toast notification system'), html.indexOf('function BuyCalculator'));
+  assert.ok(own.length > 100000);
+  assert.deepEqual([...new Set(own.match(/\b(?:bg|text|border|ring)-(?:slate|amber|orange|yellow|purple|violet|sky|blue)-\d+/g) || [])], []);
+  assert.doesNotMatch(own, /\bcardCls\b/);
+});
+
+test('支出と振替の金額は普通の文字色、収入だけ緑にする', () => {
+  for (const type of ['expense', 'transfer']) assert.doesNotMatch(fn('txAmountCls')(type) + fn('txBadgeCls')(type), /rose|red|emerald|indigo/);
+  assert.match(fn('txAmountCls')('income'), /emerald/);
+});
+
+test('ホームの取引明細は、支出を含んでいても表示できる', () => {
+  const { evaluate, render } = appContext();
+  const day = evaluate('todayStr()');
+  const tree = render('TxDetails', { txs: [{ id: 'x', label: '家賃', type: 'expense', category: '家賃', amount: 98000, startDate: day, accountId: 'a', recurring: false }],
+    startD: evaluate('todayD()'), endD: evaluate('addMonths(todayD(),1)'), isPast: false, accounts: [{ id: 'a', name: '見本', color: '#000' }], skippedKeys: new Set(), skippedOccurrences: [], embedded: true });
+  const cost = nodes(tree, node => node.type === 'td' && textOf(node).includes('98,000'));
+  assert.equal(cost.length, 1);
+  assert.doesNotMatch(cost[0].props.className, /rose|red/);
 });
